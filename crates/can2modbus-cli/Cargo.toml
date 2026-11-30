@@ -1,0 +1,19 @@
+[package]
+name = "can2modbus-cli"
+description = "CAN2Modbus command-line binary"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "can2modbus"
+path = "src/main.rs"
+
+[dependencies]
+can2modbus-core.workspace = true
+serde_json.workspace = true
+clap = { version = "4", features = ["derive"] }
+ctrlc = "3"

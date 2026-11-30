@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <title>CAN2Modbus</title>
+  </head>
+  <body>
+    <main class="app">
+      <header class="header">
+        <img src="/icon.svg" alt="" class="logo" width="40" height="40" />
+        <div>
+          <h1>CAN2Modbus</h1>
+          <p class="subtitle">
+            <span id="version">v—</span>
+            <span class="dot">·</span>
+            <span id="mode" class="mode"></span>
+          </p>
+        </div>
+        <span id="state" class="badge">…</span>
+      </header>
+
+      <section class="card">
+        <div class="stats">
+          <div class="stat"><span class="label">Uptime</span><span id="uptime" class="value">—</span></div>
+          <div class="stat"><span class="label">CAN frames rx</span><span id="can-rx" class="value">—</span></div>
+          <div class="stat"><span class="label">Modbus requests</span><span id="modbus" class="value">—</span></div>
+          <div class="stat"><span class="label">Errors</span><span id="errors" class="value">—</span></div>
+        </div>
+        <dl class="config">
+          <dt>CAN interface</dt><dd id="can-if">—</dd>
+          <dt>Modbus bind</dt><dd id="modbus-bind">—</dd>
+        </dl>
+        <div class="actions">
+          <button id="start" type="button">Start</button>
+          <button id="stop" type="button" class="secondary">Stop</button>
+        </div>
+        <p id="error" class="error" hidden></p>
+      </section>
+
+      <footer class="footer">
+        <a id="repo" href="#" target="_blank" rel="noreferrer">GitHub</a>
+      </footer>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

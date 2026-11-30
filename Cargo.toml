@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = ["crates/can2modbus-core", "crates/can2modbus-cli", "src-tauri"]
+# `cargo build` / `cargo run` at the root only build the plain binary, so the
+# CLI builds on machines without the Tauri system dependencies (WebKitGTK etc.).
+default-members = ["crates/can2modbus-core", "crates/can2modbus-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["CAN2Modbus contributors"]
+# Single source of truth for the project URL: shown by the CLI (--version) and
+# in the Tauri app (also read by vite.config.ts for browser dev mode).
+repository = "https://github.com/voltclear/can2modbus"
+rust-version = "1.77"
+
+[workspace.dependencies]
+can2modbus-core = { path = "crates/can2modbus-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
