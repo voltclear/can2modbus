@@ -23,7 +23,7 @@ src/, index.html           TypeScript frontend (Vite)
 
 ## Prerequisites
 
-- [Rust](https://rustup.rs) (stable)
+- [Rust](https://rustup.rs) 1.85 or newer, installed via rustup (distro packages such as Ubuntu's `cargo`/`rustc` are usually too old)
 - [Node.js](https://nodejs.org) 20+ (only for the frontend / desktop app)
 - For the desktop app, the Tauri system dependencies for your OS:
   <https://tauri.app/start/prerequisites/>

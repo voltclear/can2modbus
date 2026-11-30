@@ -13,7 +13,7 @@ authors = ["CAN2Modbus contributors"]
 # Single source of truth for the project URL: shown by the CLI (--version) and
 # in the Tauri app (also read by vite.config.ts for browser dev mode).
 repository = "https://github.com/voltclear/can2modbus"
-rust-version = "1.77"
+rust-version = "1.85"
 
 [workspace.dependencies]
 can2modbus-core = { path = "crates/can2modbus-core" }
