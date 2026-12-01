@@ -10,3 +10,13 @@ rust-version.workspace = true
 
 [dependencies]
 serde.workspace = true
+prost.workspace = true
+socket2 = { version = "0.6", features = ["all"] }
+# WebSocket server that shows heartbeats in the UI (see src/ws.rs).
+tungstenite = "0.30"
+serde_json.workspace = true
+
+[build-dependencies]
+prost-build = "0.14"
+# Ships protoc binaries for Linux/macOS/Windows, so no system install is needed.
+protoc-bin-vendored = "3"

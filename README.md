@@ -14,7 +14,9 @@ A CAN to Modbus bridge written in Rust. It ships two ways:
 
 ```
 Cargo.toml                 Rust workspace (version + repository URL live here)
-crates/can2modbus-core/    Bridge logic, shared by the CLI and the app
+proto/heartbeat.proto      Heartbeat packet definition (Rust + TS are generated from it)
+buf.gen.yaml               TypeScript code generation config (-> src/gen/, not committed)
+crates/can2modbus-core/    Bridge + heartbeat logic, shared by the CLI and the app
 crates/can2modbus-cli/     `can2modbus` binary
 src-tauri/                 Tauri app (Rust side: commands exposing the bridge)
 src/, index.html           TypeScript frontend (Vite)
@@ -44,16 +46,21 @@ Build the binary for every OS natively on that OS (or let the Release workflow d
 
 ## 2. Frontend only, in the browser (developer mode)
 
-Run the TypeScript UI without Rust or Tauri. It uses a mock backend that
-simulates the bridge, so you can iterate on the UI with hot reload:
+Run the TypeScript UI in a normal browser, without Tauri, with hot reload:
 
 ```bash
 npm install
 npm run dev          # http://localhost:1420
+cargo run            # in a second terminal: the Rust service, for live heartbeats
 ```
 
-The page shows "Browser dev mode (mock backend)" so it is clear which backend
-is active. `npm run build` type-checks and builds the static frontend to `dist/`.
+The bridge status card uses a mock backend; the page shows "Browser dev mode
+(mock backend)" so it is clear which backend is active. The heartbeat table is
+real: the page connects to the running service's WebSocket on
+`ws://127.0.0.1:61149` (override with `VITE_HEARTBEAT_WS_URL`) and reconnects
+automatically whenever the service is (re)started.
+
+`npm run build` type-checks and builds the static frontend to `dist/`.
 
 ## 3. Desktop app (Tauri)
 
@@ -64,6 +71,58 @@ npm run app:build    # package installers -> target/release/bundle/
 ```
 
 Tauri builds installers for the OS it runs on; use the Release workflow to get all three.
+
+## Heartbeat
+
+Every running instance (CLI or desktop app) sends a heartbeat once per second as
+a UDP datagram to the IPv6 link-local multicast group **`[ff02::eedc:1]:61148`**.
+The payload is the protobuf message `Heartbeat` from
+[proto/heartbeat.proto](proto/heartbeat.proto):
+
+| Field             | Type     | Default        |                              |
+|-------------------|----------|----------------|------------------------------|
+| `service_name`    | `string` | `"can2modbus"` | `--service-name`             |
+| `serial_number`   | `uint32` | `0`            | `--serial-number`            |
+| `sequence_number` | `uint32` | starts at `0`  | +1 per packet, wraps at 2³²  |
+
+The service delivers each heartbeat two ways:
+
+```
+                   ┌─ UDP multicast [ff02::eedc:1]:61148 ──► other machines (e.g. Modbus
+Rust service ──────┤                                         clients discovering the service)
+(CLI or app)       └─ WebSocket ws://127.0.0.1:… ──────────► UI (visualization only)
+```
+
+- **Multicast** exposes the service on the network.
+- **WebSocket** (`crates/can2modbus-core/src/ws.rs`) pushes the same packets
+  straight to the UI, because browsers can't receive UDP multicast. The UI
+  decodes them and shows them with the time it received them. The CLI serves
+  it on `127.0.0.1:61149` (`--ws-bind` to change, `--no-ws` to disable); the
+  desktop app on a free loopback port it passes to its frontend. There is no
+  authentication, so keep it on a loopback address.
+
+WebSocket messages are JSON; `payload` is the protobuf `Heartbeat` exactly as
+multicast:
+
+```json
+{"type":"hello","group":"ff02::eedc:1","port":61148}
+{"type":"heartbeat","sentAtMs":1764553530717,"payload":[10,10,…],"multicastError":null}
+```
+
+From a terminal:
+
+```bash
+cargo run -- --listen                     # see what the network sees: print received multicast heartbeats
+cargo run -- --heartbeat-interface 2      # multicast on a specific interface index (0 = OS default)
+```
+
+Code is generated from the `.proto` automatically; you never edit generated files:
+
+- **Rust:** `crates/can2modbus-core/build.rs` runs prost on every `cargo build`
+  (`protoc` is bundled via `protoc-bin-vendored`).
+- **TypeScript:** `npm run dev`, `npm run build` and the Tauri commands run
+  `npm run proto:gen` (buf + protobuf-es) into `src/gen/`. After editing the
+  `.proto` while `npm run dev` is running, restart it or run `npm run proto:gen`.
 
 ## Releases
 

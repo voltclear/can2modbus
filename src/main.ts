@@ -1,5 +1,6 @@
 import "./styles.css";
 import { createBackend } from "./backend";
+import { startHeartbeatView } from "./heartbeats";
 import type { Status } from "./types";
 
 const POLL_MS = 500;
@@ -65,6 +66,8 @@ async function main(): Promise<void> {
   };
   await poll();
   setInterval(poll, POLL_MS);
+
+  await startHeartbeatView(backend);
 }
 
 main().catch(showError);

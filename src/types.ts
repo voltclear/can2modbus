@@ -30,4 +30,25 @@ export interface Backend {
   start(): Promise<Status>;
   stop(): Promise<Status>;
   openUrl(url: string): Promise<void>;
+  heartbeatInfo(): Promise<HeartbeatInfo>;
 }
+
+/** Heartbeat sender / WebSocket state from the backend. */
+export interface HeartbeatInfo {
+  /** WebSocket URL that delivers the service's heartbeats (see ws.rs). */
+  wsUrl: string | null;
+  senderError: string | null;
+  wsError: string | null;
+}
+
+/** JSON messages sent by the service's WebSocket (crates/can2modbus-core/src/ws.rs). */
+export type WsMessage =
+  | { type: "hello"; group: string; port: number }
+  | {
+      type: "heartbeat";
+      sentAtMs: number;
+      /** Protobuf-encoded can2modbus.v1.Heartbeat, exactly as multicast. */
+      payload: number[];
+      /** Set if the multicast send failed. */
+      multicastError: string | null;
+    };

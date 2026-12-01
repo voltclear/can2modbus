@@ -39,6 +39,29 @@
         <p id="error" class="error" hidden></p>
       </section>
 
+      <section class="card">
+        <div class="card-title">
+          <h2>Heartbeats</h2>
+          <span class="muted">multicast to <span id="hb-group" class="mono">—</span></span>
+        </div>
+        <p class="muted">WebSocket: <span id="hb-connection">—</span></p>
+        <p id="hb-error" class="error" hidden></p>
+        <div class="table-wrap">
+          <table id="heartbeats">
+            <thead>
+              <tr>
+                <th>Received</th>
+                <th>Service</th>
+                <th class="num">Serial</th>
+                <th class="num">Sequence</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p id="hb-empty" class="muted">Waiting for heartbeats…</p>
+      </section>
+
       <footer class="footer">
         <a id="repo" href="#" target="_blank" rel="noreferrer">GitHub</a>
       </footer>

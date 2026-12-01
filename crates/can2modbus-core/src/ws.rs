@@ -1,0 +1,188 @@
+//! WebSocket server that shows the service's own heartbeats in the UI.
+//!
+//! The multicast heartbeat is for the outside world (e.g. Modbus clients
+//! discovering the service). The UI can't receive UDP multicast, so the service
+//! also pushes every heartbeat it sends straight to the UI over this WebSocket.
+//! The CLI serves it on `127.0.0.1:61149` by default; the desktop app on a free
+//! loopback port that it tells its frontend about.
+//!
+//! Every message is a JSON text frame tagged by `type`:
+//!
+//! ```json
+//! {"type":"hello","group":"ff02::eedc:1","port":61148}
+//! {"type":"heartbeat","sentAtMs":1764553530717,"payload":[10,10,99,97],"multicastError":null}
+//! ```
+//!
+//! `hello` is sent once after connecting and says where the heartbeat is
+//! multicast to. `payload` is the protobuf `can2modbus.v1.Heartbeat` exactly as
+//! multicast, which the UI decodes with the code generated from
+//! `proto/heartbeat.proto`. `multicastError` is set if sending it failed.
+
+use crate::heartbeat::{SentHeartbeat, MULTICAST_GROUP};
+use serde::Serialize;
+use std::io::{self, ErrorKind};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+use tungstenite::{Error as WsError, Message};
+
+/// Default WebSocket port of the CLI (`--ws-bind 127.0.0.1:61149`).
+pub const DEFAULT_WS_PORT: u16 = 61149;
+
+/// How long a client may take to complete the WebSocket handshake.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Upper bound on the delay between broadcasting a message and sending it.
+const POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// A message sent to WebSocket clients.
+#[derive(Debug, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum WsMessage {
+    Hello {
+        group: String,
+        port: u16,
+    },
+    Heartbeat {
+        sent_at_ms: u64,
+        payload: Vec<u8>,
+        multicast_error: Option<String>,
+    },
+}
+
+impl WsMessage {
+    pub fn hello(heartbeat_port: u16) -> Self {
+        Self::Hello {
+            group: MULTICAST_GROUP.to_string(),
+            port: heartbeat_port,
+        }
+    }
+
+    pub fn heartbeat(sent: &SentHeartbeat) -> Self {
+        Self::Heartbeat {
+            sent_at_ms: sent.sent_at_ms(),
+            payload: sent.payload.clone(),
+            multicast_error: sent.error.clone(),
+        }
+    }
+
+    fn to_json(&self) -> Arc<str> {
+        serde_json::to_string(self)
+            .expect("WebSocket message serializes")
+            .into()
+    }
+}
+
+type Clients = Arc<Mutex<Vec<Sender<Arc<str>>>>>;
+
+/// Running WebSocket server. Cheap to clone; its threads live until the
+/// process exits.
+#[derive(Clone)]
+pub struct WsServer {
+    local_addr: SocketAddr,
+    clients: Clients,
+}
+
+impl WsServer {
+    /// Serves clients on `bind` (port 0 picks a free port). `hello` is sent to
+    /// each client right after it connects.
+    ///
+    /// Bind to a loopback address: clients are not authenticated.
+    pub fn start(bind: SocketAddr, hello: &WsMessage) -> io::Result<Self> {
+        let listener = TcpListener::bind(bind)?;
+        let server = Self {
+            local_addr: listener.local_addr()?,
+            clients: Clients::default(),
+        };
+        let clients = Arc::clone(&server.clients);
+        let hello = hello.to_json();
+        thread::spawn(move || accept_loop(&listener, &clients, &hello));
+        Ok(server)
+    }
+
+    pub fn local_addr(&self) -> SocketAddr {
+        self.local_addr
+    }
+
+    /// `ws://` URL clients connect to.
+    pub fn url(&self) -> String {
+        format!("ws://{}", self.local_addr)
+    }
+
+    /// Sends `message` to every connected client.
+    pub fn broadcast(&self, message: &WsMessage) {
+        let json = message.to_json();
+        // Clients whose connection has ended are dropped here.
+        self.clients
+            .lock()
+            .unwrap()
+            .retain(|tx| tx.send(Arc::clone(&json)).is_ok());
+    }
+}
+
+fn accept_loop(listener: &TcpListener, clients: &Clients, hello: &Arc<str>) {
+    for stream in listener.incoming().flatten() {
+        let (tx, rx) = mpsc::channel();
+        clients.lock().unwrap().push(tx);
+        let hello = Arc::clone(hello);
+        thread::spawn(move || {
+            let _ = serve_client(stream, &rx, &hello);
+        });
+    }
+}
+
+/// Runs one client connection until it closes or fails.
+fn serve_client(stream: TcpStream, rx: &Receiver<Arc<str>>, hello: &str) -> Result<(), WsError> {
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
+    let mut ws =
+        tungstenite::accept(stream).map_err(|e| WsError::Io(io::Error::other(e.to_string())))?;
+    // Short read timeout from now on, so queued messages are sent promptly.
+    ws.get_ref().set_read_timeout(Some(POLL_INTERVAL))?;
+    ws.send(Message::text(hello))?;
+
+    loop {
+        loop {
+            match rx.try_recv() {
+                Ok(json) => ws.send(Message::text(&*json))?,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return Ok(()),
+            }
+        }
+        // Reading handles pings and the close handshake; clients send no data.
+        match ws.read() {
+            Ok(_) => {}
+            Err(WsError::Io(e))
+                if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(WsError::ConnectionClosed) => return Ok(()),
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn message_json_format() {
+        assert_eq!(
+            &*WsMessage::hello(61148).to_json(),
+            r#"{"type":"hello","group":"ff02::eedc:1","port":61148}"#
+        );
+        let hb = WsMessage::Heartbeat {
+            sent_at_ms: 5,
+            payload: vec![1, 2],
+            multicast_error: None,
+        };
+        assert_eq!(
+            &*hb.to_json(),
+            r#"{"type":"heartbeat","sentAtMs":5,"payload":[1,2],"multicastError":null}"#
+        );
+    }
+}

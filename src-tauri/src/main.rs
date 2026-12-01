@@ -1,11 +1,20 @@
 //! CAN2Modbus desktop app. Runs the same bridge as the CLI, in-process, and
 //! exposes its status to the TypeScript frontend through Tauri commands.
+//!
+//! Like the CLI, it multicasts the heartbeat and pushes every heartbeat it sends
+//! to the frontend over a WebSocket (see `can2modbus_core::ws`), here on a free
+//! loopback port. The frontend gets the URL from the `heartbeat_info` command
+//! and decodes the packets with the TypeScript code generated from
+//! `proto/heartbeat.proto`.
 
 // Hide the console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use can2modbus_core::heartbeat::{HeartbeatConfig, HeartbeatSender};
+use can2modbus_core::ws::{WsMessage, WsServer};
 use can2modbus_core::{Bridge, BridgeConfig, Status, NAME, REPOSITORY, VERSION};
 use serde::Serialize;
+use std::net::{Ipv4Addr, SocketAddr};
 use tauri::State;
 
 #[derive(Serialize)]
@@ -14,6 +23,24 @@ struct AppInfo {
     name: &'static str,
     version: &'static str,
     repository: &'static str,
+}
+
+/// Heartbeat sender / WebSocket state, reported to the UI.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HeartbeatInfo {
+    /// WebSocket URL that delivers the sent heartbeats, if it started.
+    ws_url: Option<String>,
+    /// Why sending heartbeats failed to start, if it did.
+    sender_error: Option<String>,
+    /// Why the WebSocket failed to start, if it did.
+    ws_error: Option<String>,
+}
+
+struct HeartbeatState {
+    info: HeartbeatInfo,
+    // Kept alive for the lifetime of the app; dropping it stops the heartbeat.
+    _sender: Option<HeartbeatSender>,
 }
 
 #[tauri::command]
@@ -42,6 +69,38 @@ fn stop_bridge(bridge: State<'_, Bridge>) -> Status {
     bridge.status()
 }
 
+#[tauri::command]
+fn heartbeat_info(heartbeat: State<'_, HeartbeatState>) -> HeartbeatInfo {
+    heartbeat.info.clone()
+}
+
+fn start_heartbeat() -> HeartbeatState {
+    let config = HeartbeatConfig::default();
+    // Port 0: the OS picks a free port, so the app never clashes with the CLI.
+    let ws_bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let (ws, ws_error) = match WsServer::start(ws_bind, &WsMessage::hello(config.port)) {
+        Ok(ws) => (Some(ws), None),
+        Err(e) => (None, Some(e.to_string())),
+    };
+    let ws_url = ws.as_ref().map(WsServer::url);
+    let (sender, sender_error) = match HeartbeatSender::start_with_observer(config, move |sent| {
+        if let Some(ws) = &ws {
+            ws.broadcast(&WsMessage::heartbeat(sent));
+        }
+    }) {
+        Ok(s) => (Some(s), None),
+        Err(e) => (None, Some(e.to_string())),
+    };
+    HeartbeatState {
+        info: HeartbeatInfo {
+            ws_url,
+            sender_error,
+            ws_error,
+        },
+        _sender: sender,
+    }
+}
+
 fn main() {
     let bridge = Bridge::new(BridgeConfig::default());
     bridge.start();
@@ -49,11 +108,13 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(bridge)
+        .manage(start_heartbeat())
         .invoke_handler(tauri::generate_handler![
             app_info,
             get_status,
             start_bridge,
-            stop_bridge
+            stop_bridge,
+            heartbeat_info
         ])
         .run(tauri::generate_context!())
         .expect("error while running CAN2Modbus");

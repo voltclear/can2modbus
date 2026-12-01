@@ -7,6 +7,9 @@
 //! exercised end to end. Replace the body of [`run_worker`] with real CAN
 //! reception and Modbus serving.
 
+pub mod heartbeat;
+pub mod ws;
+
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};

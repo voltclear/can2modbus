@@ -1,0 +1,20 @@
+// CAN2Modbus heartbeat.
+//
+// Every running CAN2Modbus instance sends one Heartbeat per second as a UDP
+// datagram to the IPv6 link-local multicast group [ff02::eedc:1]:61148.
+//
+// This file is the single source of truth. Code is generated from it:
+//   - Rust:       crates/can2modbus-core/build.rs (prost), on every cargo build
+//   - TypeScript: buf.gen.yaml (protobuf-es) -> src/gen/, on every npm dev/build
+syntax = "proto3";
+
+package can2modbus.v1;
+
+message Heartbeat {
+  // Name of the sending service. Default: "can2modbus".
+  string service_name = 1;
+  // Serial number of the sending device. Default: 0.
+  uint32 serial_number = 2;
+  // Incremented by one for every packet sent (wraps at 2^32).
+  uint32 sequence_number = 3;
+}

@@ -1,0 +1,11 @@
+# Generates TypeScript from proto/*.proto into src/gen/ (run by `npm run proto:gen`,
+# which `npm run dev` / `npm run build` call first). Uses the buf CLI from npm,
+# so protoc does not need to be installed.
+version: v2
+inputs:
+  - directory: proto
+plugins:
+  - local: protoc-gen-es
+    out: src/gen
+    opt: target=ts
+clean: true

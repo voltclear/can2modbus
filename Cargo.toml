@@ -1,5 +1,6 @@
 [workspace]
-resolver = "2"
+# "3": dependency resolution respects rust-version below.
+resolver = "3"
 members = ["crates/can2modbus-core", "crates/can2modbus-cli", "src-tauri"]
 # `cargo build` / `cargo run` at the root only build the plain binary, so the
 # CLI builds on machines without the Tauri system dependencies (WebKitGTK etc.).
@@ -19,6 +20,7 @@ rust-version = "1.85"
 can2modbus-core = { path = "crates/can2modbus-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+prost = "0.14"
 
 [profile.release]
 lto = true

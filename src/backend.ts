@@ -1,4 +1,8 @@
-import type { AppInfo, Backend, Status } from "./types";
+import type { AppInfo, Backend, HeartbeatInfo, Status } from "./types";
+
+/** WebSocket of a locally running service (`cargo run`); override with VITE_HEARTBEAT_WS_URL. */
+const DEV_HEARTBEAT_WS_URL =
+  import.meta.env.VITE_HEARTBEAT_WS_URL ?? "ws://127.0.0.1:61149";
 
 /** True when running inside the Tauri webview (vs. a plain browser). */
 export function isTauri(): boolean {
@@ -16,12 +20,13 @@ async function createTauriBackend(): Promise<Backend> {
     start: () => invoke<Status>("start_bridge"),
     stop: () => invoke<Status>("stop_bridge"),
     openUrl: (url) => opener.openUrl(url),
+    heartbeatInfo: () => invoke<HeartbeatInfo>("heartbeat_info"),
   };
 }
 
 /**
- * Browser-only backend for `npm run dev`: simulates the bridge so the UI can be
- * developed without building Rust or Tauri.
+ * Browser-only backend for `npm run dev`: simulates the bridge status so the UI
+ * can be developed without building Tauri. Heartbeats are not simulated.
  */
 function createMockBackend(): Backend {
   let startedAt: number | null = Date.now();
@@ -72,6 +77,13 @@ function createMockBackend(): Backend {
     openUrl: async (url) => {
       window.open(url, "_blank", "noopener");
     },
+    // Heartbeats are real even in browser dev mode: they come from the
+    // service's WebSocket (start the service with `cargo run`).
+    heartbeatInfo: async () => ({
+      wsUrl: DEV_HEARTBEAT_WS_URL,
+      senderError: null,
+      wsError: null,
+    }),
   };
 }
 
