@@ -15,5 +15,5 @@ path = "src/main.rs"
 [dependencies]
 can2modbus-core.workspace = true
 serde_json.workspace = true
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 ctrlc = "3"

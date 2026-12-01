@@ -4,11 +4,14 @@ use can2modbus_core::heartbeat::{
     HeartbeatConfig, HeartbeatReceiver, HeartbeatSender, ReceivedPacket, DEFAULT_PORT,
     DEFAULT_SERVICE_NAME, MULTICAST_GROUP,
 };
+use can2modbus_core::logging::{self, Level, LogConfig};
 use can2modbus_core::ws::{WsMessage, WsServer, DEFAULT_WS_PORT};
-use can2modbus_core::{Bridge, BridgeConfig, Status, NAME, REPOSITORY, VERSION};
+use can2modbus_core::{error, info, notice, warning};
+use can2modbus_core::{Bridge, BridgeConfig, Status, NAME, REPOSITORY};
 use clap::Parser;
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -68,7 +71,22 @@ struct Args {
     /// Don't serve the WebSocket
     #[arg(long, conflicts_with = "ws_bind")]
     no_ws: bool,
+
+    /// Log level: error, warning, notice, info or debug
+    #[arg(long, value_name = "LEVEL", env = logging::LEVEL_ENV, default_value_t = Level::Notice)]
+    log_level: Level,
+
+    /// Log file [default: can2modbus.log in the per-user log directory]
+    #[arg(long, value_name = "PATH", env = logging::FILE_ENV)]
+    log_file: Option<PathBuf>,
+
+    /// Log to the console only
+    #[arg(long, conflicts_with = "log_file")]
+    no_log_file: bool,
 }
+
+/// Log file name in the default log directory.
+const LOG_FILE_NAME: &str = "can2modbus.log";
 
 /// Starts the UI WebSocket unless `--no-ws`. Failing to start it is only a
 /// warning: the multicast heartbeat is what matters to other machines.
@@ -77,15 +95,9 @@ fn start_ws(args: &Args) -> Option<WsServer> {
         return None;
     }
     match WsServer::start(args.ws_bind, &WsMessage::hello(args.heartbeat_port)) {
-        Ok(ws) => {
-            eprintln!("UI WebSocket at {}", ws.url());
-            Some(ws)
-        }
+        Ok(ws) => Some(ws),
         Err(e) => {
-            eprintln!(
-                "warning: no UI WebSocket, cannot listen on {}: {e}",
-                args.ws_bind
-            );
+            warning!("no UI WebSocket: cannot listen on {}: {e}", args.ws_bind);
             None
         }
     }
@@ -142,9 +154,8 @@ fn print_packet(packet: &ReceivedPacket, json: bool) {
             hb.serial_number,
             hb.sequence_number
         ),
-        Err(e) => eprintln!(
-            "{} from {}  undecodable packet ({} bytes): {e}",
-            time_of_day(received_at_ms),
+        Err(e) => warning!(
+            "undecodable packet from {} ({} bytes): {e}",
             packet.source,
             packet.payload.len()
         ),
@@ -164,8 +175,8 @@ fn listen(args: &Args, stop: &Receiver<()>, deadline: Option<Instant>) -> ExitCo
     let receiver = match HeartbeatReceiver::bind(args.heartbeat_port, args.heartbeat_interface) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!(
-                "error: cannot join [{MULTICAST_GROUP}]:{}: {e}",
+            error!(
+                "cannot join [{MULTICAST_GROUP}]:{}: {e}",
                 args.heartbeat_port
             );
             return ExitCode::FAILURE;
@@ -174,24 +185,23 @@ fn listen(args: &Args, stop: &Receiver<()>, deadline: Option<Instant>) -> ExitCo
     receiver
         .set_read_timeout(Some(Duration::from_millis(200)))
         .expect("set read timeout");
-    if !args.json {
-        eprintln!(
-            "Listening for heartbeats on [{MULTICAST_GROUP}]:{} (Ctrl+C to stop)",
-            args.heartbeat_port
-        );
-    }
+    notice!(
+        "listening for heartbeats on [{MULTICAST_GROUP}]:{} (Ctrl+C to stop)",
+        args.heartbeat_port
+    );
 
     loop {
         if !matches!(stop.try_recv(), Err(TryRecvError::Empty))
             || deadline.is_some_and(|d| Instant::now() >= d)
         {
+            notice!("stopped listening");
             return ExitCode::SUCCESS;
         }
         match receiver.recv() {
             Ok(packet) => print_packet(&packet, args.json),
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
             Err(e) => {
-                eprintln!("error: receive failed: {e}");
+                error!("receive failed: {e}");
                 return ExitCode::FAILURE;
             }
         }
@@ -213,7 +223,7 @@ fn run(args: &Args, stop: &Receiver<()>, deadline: Option<Instant>) -> ExitCode 
     }) {
         Ok(h) => h,
         Err(e) => {
-            eprintln!("error: cannot start heartbeat: {e}");
+            error!("cannot start heartbeat: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -223,22 +233,9 @@ fn run(args: &Args, stop: &Receiver<()>, deadline: Option<Instant>) -> ExitCode 
         modbus_bind: args.modbus_bind.clone(),
     });
 
-    if !args.json {
-        eprintln!("{NAME} v{VERSION} — {REPOSITORY}");
-        eprintln!(
-            "CAN {} -> Modbus {} (Ctrl+C to stop)",
-            bridge.config().can_interface,
-            bridge.config().modbus_bind
-        );
-        eprintln!(
-            "Heartbeat to [{MULTICAST_GROUP}]:{} every second (service={}, serial={})",
-            args.heartbeat_port, args.service_name, args.serial_number
-        );
-    }
-
     bridge.start();
+    notice!("running (Ctrl+C to stop)");
     let interval = Duration::from_millis(args.interval_ms.max(10));
-    let mut reported_errors = 0;
 
     loop {
         // Wakes early on Ctrl+C, and never sleeps past the deadline.
@@ -246,28 +243,42 @@ fn run(args: &Args, stop: &Receiver<()>, deadline: Option<Instant>) -> ExitCode 
             interval.min(d.saturating_duration_since(Instant::now()))
         });
         if stop.recv_timeout(wait).is_ok() {
+            notice!("Ctrl+C received, shutting down");
             break;
         }
         print_status(&bridge.status(), args.json);
-        if heartbeat.errors() > reported_errors {
-            reported_errors = heartbeat.errors();
-            eprintln!(
-                "warning: {reported_errors} heartbeat send error(s), last: {}",
-                heartbeat.last_error().unwrap_or_default()
-            );
-        }
         if deadline.is_some_and(|d| Instant::now() >= d) {
+            info!("--duration-secs reached, shutting down");
             break;
         }
     }
 
     bridge.stop();
     print_status(&bridge.status(), args.json);
+    notice!(
+        "exiting; {} heartbeat(s) sent, {} failed",
+        heartbeat.sent(),
+        heartbeat.errors()
+    );
     ExitCode::SUCCESS
 }
 
 fn main() -> ExitCode {
     let args = Args::parse();
+    logging::init(
+        NAME,
+        &LogConfig {
+            level: args.log_level,
+            file: if args.no_log_file {
+                None
+            } else {
+                args.log_file
+                    .clone()
+                    .or_else(|| logging::default_log_file(LOG_FILE_NAME))
+            },
+        },
+    );
+    info!("project {REPOSITORY}");
     let stop = ctrl_c_channel();
     let deadline = args
         .duration_secs

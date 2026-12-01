@@ -15,6 +15,10 @@ socket2 = { version = "0.6", features = ["all"] }
 # WebSocket server that shows heartbeats in the UI (see src/ws.rs).
 tungstenite = "0.30"
 serde_json.workspace = true
+# Captures log messages from libraries such as Tauri (see src/logging.rs).
+log = "0.4"
+dirs = "7"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [build-dependencies]
 prost-build = "0.14"

@@ -1,6 +1,9 @@
 import { fromBinary } from "@bufbuild/protobuf";
 import { HeartbeatSchema } from "./gen/heartbeat_pb";
+import { createLogger } from "./log";
 import type { Backend, WsMessage } from "./types";
+
+const log = createLogger("heartbeats");
 
 const MAX_ROWS = 20;
 const RECONNECT_MS = 2000;
@@ -32,11 +35,13 @@ function row(msg: HeartbeatMessage, receivedAtMs: number): HTMLTableRowElement {
       cell(String(hb.sequenceNumber), "num"),
     );
   } catch (err) {
+    log.warning(`undecodable heartbeat (${msg.payload.length} bytes):`, err);
     const td = cell(`Undecodable packet (${msg.payload.length} bytes): ${err}`, "error");
     td.colSpan = 3;
     tr.append(td);
   }
   if (msg.multicastError) {
+    log.debug("heartbeat with multicast error:", msg.multicastError);
     tr.title = `Multicast send failed: ${msg.multicastError}`;
     tr.classList.add("failed");
   }
@@ -64,7 +69,9 @@ export async function startHeartbeatView(backend: Backend): Promise<void> {
   errorEl.hidden = problems.length === 0;
 
   const url = info.wsUrl;
+  for (const problem of problems) log.error(problem);
   if (!url) {
+    log.error("no heartbeat WebSocket available");
     connection.textContent = "unavailable";
     return;
   }
@@ -74,11 +81,21 @@ export async function startHeartbeatView(backend: Backend): Promise<void> {
     connection.className = ok ? "ok" : "warn";
   };
 
+  // Log a lost/unavailable connection once, not on every retry.
+  let connected = false;
+  let warned = false;
+
   const connect = () => {
     setConnection(`connecting to ${url}…`, false);
+    log.debug(`connecting to ${url}`);
     const ws = new WebSocket(url);
 
-    ws.onopen = () => setConnection(`connected to ${url}`, true);
+    ws.onopen = () => {
+      connected = true;
+      warned = false;
+      log.info(`connected to ${url}`);
+      setConnection(`connected to ${url}`, true);
+    };
 
     ws.onmessage = (event) => {
       const receivedAtMs = Date.now();
@@ -86,6 +103,7 @@ export async function startHeartbeatView(backend: Backend): Promise<void> {
       if (msg.type === "hello") {
         group.textContent = `[${msg.group}]:${msg.port}`;
       } else if (msg.type === "heartbeat") {
+        log.debug(`heartbeat received (${msg.payload.length} bytes)`);
         empty.hidden = true;
         body.prepend(row(msg, receivedAtMs));
         while (body.rows.length > MAX_ROWS) body.deleteRow(-1);
@@ -93,6 +111,10 @@ export async function startHeartbeatView(backend: Backend): Promise<void> {
     };
 
     ws.onclose = () => {
+      if (connected) log.warning(`lost connection to ${url}; retrying`);
+      else if (!warned) log.warning(`cannot connect to ${url}; retrying every ${RECONNECT_MS / 1000} s`);
+      connected = false;
+      warned = true;
       const hint = backend.kind === "mock" ? " (is the service running? `cargo run`)" : "";
       setConnection(`not connected to ${url}${hint}; retrying…`, false);
       setTimeout(connect, RECONNECT_MS);

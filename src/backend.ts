@@ -1,3 +1,4 @@
+import type { LogLevel } from "./log";
 import type { AppInfo, Backend, HeartbeatInfo, Status } from "./types";
 
 /** WebSocket of a locally running service (`cargo run`); override with VITE_HEARTBEAT_WS_URL. */
@@ -21,6 +22,8 @@ async function createTauriBackend(): Promise<Backend> {
     stop: () => invoke<Status>("stop_bridge"),
     openUrl: (url) => opener.openUrl(url),
     heartbeatInfo: () => invoke<HeartbeatInfo>("heartbeat_info"),
+    logLevel: () => invoke<LogLevel>("log_level"),
+    logMessage: (level, module, message) => invoke("log_message", { level, module, message }),
   };
 }
 
@@ -60,6 +63,8 @@ function createMockBackend(): Backend {
       name: "CAN2Modbus",
       version: __APP_VERSION__,
       repository: __APP_REPOSITORY__,
+      gitCommit: "n/a (browser dev mode)",
+      buildDate: "n/a (browser dev mode)",
     }),
     getStatus: async () => status(),
     start: async () => {
@@ -79,6 +84,10 @@ function createMockBackend(): Backend {
     },
     // Heartbeats are real even in browser dev mode: they come from the
     // service's WebSocket (start the service with `cargo run`).
+    // No backend to forward to: log to the browser console only, at the level
+    // from VITE_LOG_LEVEL (default notice).
+    logLevel: async () => (import.meta.env.VITE_LOG_LEVEL as LogLevel | undefined) ?? "notice",
+    logMessage: null,
     heartbeatInfo: async () => ({
       wsUrl: DEV_HEARTBEAT_WS_URL,
       senderError: null,

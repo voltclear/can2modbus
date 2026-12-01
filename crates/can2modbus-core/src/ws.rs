@@ -99,6 +99,7 @@ impl WsServer {
             local_addr: listener.local_addr()?,
             clients: Clients::default(),
         };
+        crate::notice!("UI WebSocket listening on {}", server.url());
         let clients = Arc::clone(&server.clients);
         let hello = hello.to_json();
         thread::spawn(move || accept_loop(&listener, &clients, &hello));
@@ -130,8 +131,12 @@ fn accept_loop(listener: &TcpListener, clients: &Clients, hello: &Arc<str>) {
         let (tx, rx) = mpsc::channel();
         clients.lock().unwrap().push(tx);
         let hello = Arc::clone(hello);
-        thread::spawn(move || {
-            let _ = serve_client(stream, &rx, &hello);
+        let peer = stream
+            .peer_addr()
+            .map_or_else(|_| "?".into(), |a| a.to_string());
+        thread::spawn(move || match serve_client(stream, &rx, &hello) {
+            Ok(()) => crate::info!("WebSocket client {peer} disconnected"),
+            Err(e) => crate::info!("WebSocket client {peer} disconnected: {e}"),
         });
     }
 }
@@ -145,6 +150,12 @@ fn serve_client(stream: TcpStream, rx: &Receiver<Arc<str>>, hello: &str) -> Resu
     // Short read timeout from now on, so queued messages are sent promptly.
     ws.get_ref().set_read_timeout(Some(POLL_INTERVAL))?;
     ws.send(Message::text(hello))?;
+    crate::info!(
+        "WebSocket client {} connected",
+        ws.get_ref()
+            .peer_addr()
+            .map_or_else(|_| "?".into(), |a| a.to_string())
+    );
 
     loop {
         loop {

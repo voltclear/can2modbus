@@ -114,6 +114,14 @@ impl HeartbeatSender {
         socket.bind(&SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)).into())?;
         let socket: UdpSocket = socket.into();
         let dest = SocketAddrV6::new(MULTICAST_GROUP, config.port, 0, config.interface);
+        crate::notice!(
+            "sending heartbeat to [{MULTICAST_GROUP}]:{} every {} s (service={}, serial={}, interface={})",
+            config.port,
+            INTERVAL.as_secs(),
+            config.service_name,
+            config.serial_number,
+            config.interface
+        );
 
         let stats = Arc::new(SenderStats::default());
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
@@ -121,6 +129,7 @@ impl HeartbeatSender {
             let stats = Arc::clone(&stats);
             thread::spawn(move || {
                 let mut sequence_number: u32 = 0;
+                let mut failing = false;
                 let mut next = Instant::now();
                 loop {
                     let packet = Heartbeat {
@@ -133,11 +142,25 @@ impl HeartbeatSender {
                     let error = match socket.send_to(&packet, dest) {
                         Ok(_) => {
                             stats.sent.fetch_add(1, Ordering::Relaxed);
+                            crate::debug!("heartbeat sent, seq={sequence_number}");
+                            if std::mem::take(&mut failing) {
+                                crate::notice!(
+                                    "heartbeat sending works again (seq={sequence_number})"
+                                );
+                            }
                             None
                         }
                         Err(e) => {
                             stats.errors.fetch_add(1, Ordering::Relaxed);
                             *stats.last_error.lock().unwrap() = Some(e.to_string());
+                            // Log the first failure, not one per second.
+                            if !std::mem::replace(&mut failing, true) {
+                                crate::warning!("heartbeat send to {dest} failed: {e}");
+                            } else {
+                                crate::debug!(
+                                    "heartbeat send failed again, seq={sequence_number}: {e}"
+                                );
+                            }
                             Some(e.to_string())
                         }
                     };
@@ -234,6 +257,7 @@ impl HeartbeatReceiver {
         socket.set_only_v6(true)?;
         socket.bind(&SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)).into())?;
         socket.join_multicast_v6(&MULTICAST_GROUP, interface)?;
+        crate::info!("joined [{MULTICAST_GROUP}]:{port} (interface {interface})");
         Ok(Self {
             socket: socket.into(),
         })

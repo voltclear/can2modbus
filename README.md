@@ -16,7 +16,7 @@ A CAN to Modbus bridge written in Rust. It ships two ways:
 Cargo.toml                 Rust workspace (version + repository URL live here)
 proto/heartbeat.proto      Heartbeat packet definition (Rust + TS are generated from it)
 buf.gen.yaml               TypeScript code generation config (-> src/gen/, not committed)
-crates/can2modbus-core/    Bridge + heartbeat logic, shared by the CLI and the app
+crates/can2modbus-core/    Bridge, heartbeat and logging, shared by the CLI and the app
 crates/can2modbus-cli/     `can2modbus` binary
 src-tauri/                 Tauri app (Rust side: commands exposing the bridge)
 src/, index.html           TypeScript frontend (Vite)
@@ -123,6 +123,26 @@ Code is generated from the `.proto` automatically; you never edit generated file
 - **TypeScript:** `npm run dev`, `npm run build` and the Tauri commands run
   `npm run proto:gen` (buf + protobuf-es) into `src/gen/`. After editing the
   `.proto` while `npm run dev` is running, restart it or run `npm run proto:gen`.
+
+## Logging
+
+Logs go to the console (stderr) and to a log file. Levels, most to least
+severe: **ERROR, WARNING, NOTICE, INFO, DEBUG**. The default is **NOTICE**;
+messages below the chosen level are dropped. The level is set at startup:
+
+| | CLI | Desktop app |
+|---|---|---|
+| Level | `--log-level debug` | `--log-level debug` |
+| File | `--log-file <path>` / `--no-log-file` | `--log-file <path>` / `--no-log-file` |
+| Environment | `CAN2MODBUS_LOG_LEVEL`, `CAN2MODBUS_LOG_FILE` | same |
+| Default file | `can2modbus.log` | `can2modbus-app.log` |
+
+Default log directory: `~/.local/share/can2modbus/logs/` (Linux),
+`~/Library/Application Support/can2modbus/logs/` (macOS),
+`%LOCALAPPDATA%\can2modbus\logs\` (Windows). A file over 10 MB is moved to
+`<file>.1` at startup. During development, the environment variable is the
+easiest way to set the desktop app's level, e.g.
+`CAN2MODBUS_LOG_LEVEL=debug npm run app:dev`.
 
 ## Releases
 

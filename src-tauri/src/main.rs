@@ -11,11 +11,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use can2modbus_core::heartbeat::{HeartbeatConfig, HeartbeatSender};
+use can2modbus_core::logging::{self, Level, LogConfig, Origin};
 use can2modbus_core::ws::{WsMessage, WsServer};
-use can2modbus_core::{Bridge, BridgeConfig, Status, NAME, REPOSITORY, VERSION};
+use can2modbus_core::{error, info, notice};
+use can2modbus_core::{
+    Bridge, BridgeConfig, Status, BUILD_DATE, GIT_COMMIT, NAME, REPOSITORY, VERSION,
+};
 use serde::Serialize;
 use std::net::{Ipv4Addr, SocketAddr};
-use tauri::State;
+use tauri::{RunEvent, State};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +27,8 @@ struct AppInfo {
     name: &'static str,
     version: &'static str,
     repository: &'static str,
+    git_commit: &'static str,
+    build_date: &'static str,
 }
 
 /// Heartbeat sender / WebSocket state, reported to the UI.
@@ -49,6 +55,8 @@ fn app_info() -> AppInfo {
         name: NAME,
         version: VERSION,
         repository: REPOSITORY,
+        git_commit: GIT_COMMIT,
+        build_date: BUILD_DATE,
     }
 }
 
@@ -69,6 +77,18 @@ fn stop_bridge(bridge: State<'_, Bridge>) -> Status {
     bridge.status()
 }
 
+/// Log level chosen at startup, so the frontend can skip messages below it.
+#[tauri::command]
+fn log_level() -> Level {
+    logging::level()
+}
+
+/// Writes a frontend log message to the app's log as `[web:<module>]`.
+#[tauri::command]
+fn log_message(level: Level, module: String, message: String) {
+    logging::log(level, Origin::Web, &module, format_args!("{message}"));
+}
+
 #[tauri::command]
 fn heartbeat_info(heartbeat: State<'_, HeartbeatState>) -> HeartbeatInfo {
     heartbeat.info.clone()
@@ -80,7 +100,10 @@ fn start_heartbeat() -> HeartbeatState {
     let ws_bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let (ws, ws_error) = match WsServer::start(ws_bind, &WsMessage::hello(config.port)) {
         Ok(ws) => (Some(ws), None),
-        Err(e) => (None, Some(e.to_string())),
+        Err(e) => {
+            error!("cannot start the UI WebSocket: {e}");
+            (None, Some(e.to_string()))
+        }
     };
     let ws_url = ws.as_ref().map(WsServer::url);
     let (sender, sender_error) = match HeartbeatSender::start_with_observer(config, move |sent| {
@@ -89,7 +112,10 @@ fn start_heartbeat() -> HeartbeatState {
         }
     }) {
         Ok(s) => (Some(s), None),
-        Err(e) => (None, Some(e.to_string())),
+        Err(e) => {
+            error!("cannot start the heartbeat: {e}");
+            (None, Some(e.to_string()))
+        }
     };
     HeartbeatState {
         info: HeartbeatInfo {
@@ -101,7 +127,23 @@ fn start_heartbeat() -> HeartbeatState {
     }
 }
 
+/// Log file name in the default log directory.
+const LOG_FILE_NAME: &str = "can2modbus-app.log";
+
 fn main() {
+    // Options: --log-level <LEVEL>, --log-file <PATH>, --no-log-file, or the
+    // CAN2MODBUS_LOG_LEVEL / CAN2MODBUS_LOG_FILE environment variables.
+    let log_config = LogConfig::from_args_and_env(std::env::args().skip(1), LOG_FILE_NAME)
+        .unwrap_or_else(|e| {
+            eprintln!("{e}; using the default log level");
+            LogConfig {
+                level: Level::default(),
+                file: logging::default_log_file(LOG_FILE_NAME),
+            }
+        });
+    logging::init(&format!("{NAME} desktop app"), &log_config);
+    info!("project {REPOSITORY}");
+
     let bridge = Bridge::new(BridgeConfig::default());
     bridge.start();
 
@@ -114,8 +156,18 @@ fn main() {
             get_status,
             start_bridge,
             stop_bridge,
-            heartbeat_info
+            heartbeat_info,
+            log_level,
+            log_message
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running CAN2Modbus");
+        .build(tauri::generate_context!())
+        .unwrap_or_else(|e| {
+            error!("cannot start the app: {e}");
+            std::process::exit(1);
+        })
+        .run(|_app, event| {
+            if let RunEvent::Exit = event {
+                notice!("exiting");
+            }
+        });
 }

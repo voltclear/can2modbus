@@ -1,5 +1,7 @@
 // Mirrors the serde output of can2modbus-core (camelCase).
 
+import type { LogLevel } from "./log";
+
 export type BridgeState = "running" | "stopped";
 
 export interface BridgeConfig {
@@ -20,6 +22,8 @@ export interface AppInfo {
   name: string;
   version: string;
   repository: string;
+  gitCommit: string;
+  buildDate: string;
 }
 
 /** Everything the UI needs from a backend; implemented by Tauri and the mock. */
@@ -31,6 +35,10 @@ export interface Backend {
   stop(): Promise<Status>;
   openUrl(url: string): Promise<void>;
   heartbeatInfo(): Promise<HeartbeatInfo>;
+  /** Log level the backend was started with. */
+  logLevel(): Promise<LogLevel>;
+  /** Forwards a frontend log message to the backend's log; `null` if there is none. */
+  readonly logMessage: ((level: LogLevel, module: string, message: string) => Promise<void>) | null;
 }
 
 /** Heartbeat sender / WebSocket state from the backend. */

@@ -8,6 +8,7 @@
 //! reception and Modbus serving.
 
 pub mod heartbeat;
+pub mod logging;
 pub mod ws;
 
 use serde::Serialize;
@@ -19,6 +20,10 @@ use std::time::{Duration, Instant};
 pub const NAME: &str = "CAN2Modbus";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
+/// Git commit the binary was built from (`-dirty` if there were uncommitted changes).
+pub const GIT_COMMIT: &str = env!("CAN2MODBUS_GIT_COMMIT");
+/// UTC time of the build, `YYYY-MM-DDTHH:MM:SSZ`.
+pub const BUILD_DATE: &str = env!("CAN2MODBUS_BUILD_DATE");
 
 /// Bridge configuration.
 #[derive(Debug, Clone, Serialize)]
@@ -102,6 +107,11 @@ impl Bridge {
         *self.started_at.lock().unwrap() = Some(Instant::now());
         let counters = Arc::clone(&self.counters);
         let config = self.config.clone();
+        crate::notice!(
+            "bridge started: CAN {} -> Modbus {}",
+            config.can_interface,
+            config.modbus_bind
+        );
         *worker = Some(thread::spawn(move || run_worker(&config, &counters)));
     }
 
@@ -112,8 +122,10 @@ impl Bridge {
             self.counters.running.store(false, Ordering::SeqCst);
             if handle.join().is_err() {
                 self.counters.errors.fetch_add(1, Ordering::Relaxed);
+                crate::error!("bridge worker panicked");
             }
             *self.started_at.lock().unwrap() = None;
+            crate::notice!("bridge stopped");
         }
     }
 

@@ -444,6 +444,9 @@ dependencies = [
 name = "can2modbus-core"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "dirs",
+ "log",
  "prost",
  "prost-build",
  "protoc-bin-vendored",
