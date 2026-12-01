@@ -77,10 +77,14 @@ async function main(): Promise<void> {
     try {
       render(await backend.getStatus());
       $("error").hidden = true;
-      if (pollFailing) log.notice("status polling works again");
+      if (pollFailing) {
+        log.notice("status polling works again");
+      }
       pollFailing = false;
     } catch (err) {
-      if (!pollFailing) showError(err);
+      if (!pollFailing) {
+        showError(err);
+      }
       pollFailing = true;
     }
   };

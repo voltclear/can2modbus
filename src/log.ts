@@ -35,8 +35,12 @@ function timestamp(d = new Date()): string {
 }
 
 function stringify(part: unknown): string {
-  if (typeof part === "string") return part;
-  if (part instanceof Error) return part.stack ?? `${part.name}: ${part.message}`;
+  if (typeof part === "string") {
+    return part;
+  }
+  if (part instanceof Error) {
+    return part.stack ?? `${part.name}: ${part.message}`;
+  }
   try {
     return JSON.stringify(part);
   } catch {
@@ -45,7 +49,9 @@ function stringify(part: unknown): string {
 }
 
 function write(level: LogLevel, module: string, parts: unknown[]): void {
-  if (RANK[level] > RANK[threshold]) return;
+  if (RANK[level] > RANK[threshold]) {
+    return;
+  }
   const message = parts.map(stringify).join(" ");
   const line = `${timestamp()} ${level.toUpperCase().padEnd(7)} [web:${module}] ${message}`;
   const out =

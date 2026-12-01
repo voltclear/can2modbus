@@ -20,7 +20,9 @@ function formatTime(ms: number): string {
 function cell(text: string, className?: string): HTMLTableCellElement {
   const td = document.createElement("td");
   td.textContent = text;
-  if (className) td.className = className;
+  if (className) {
+    td.className = className;
+  }
   return td;
 }
 
@@ -69,7 +71,9 @@ export async function startHeartbeatView(backend: Backend): Promise<void> {
   errorEl.hidden = problems.length === 0;
 
   const url = info.wsUrl;
-  for (const problem of problems) log.error(problem);
+  for (const problem of problems) {
+    log.error(problem);
+  }
   if (!url) {
     log.error("no heartbeat WebSocket available");
     connection.textContent = "unavailable";
@@ -106,13 +110,18 @@ export async function startHeartbeatView(backend: Backend): Promise<void> {
         log.debug(`heartbeat received (${msg.payload.length} bytes)`);
         empty.hidden = true;
         body.prepend(row(msg, receivedAtMs));
-        while (body.rows.length > MAX_ROWS) body.deleteRow(-1);
+        while (body.rows.length > MAX_ROWS) {
+          body.deleteRow(-1);
+        }
       }
     };
 
     ws.onclose = () => {
-      if (connected) log.warning(`lost connection to ${url}; retrying`);
-      else if (!warned) log.warning(`cannot connect to ${url}; retrying every ${RECONNECT_MS / 1000} s`);
+      if (connected) {
+        log.warning(`lost connection to ${url}; retrying`);
+      } else if (!warned) {
+        log.warning(`cannot connect to ${url}; retrying every ${RECONNECT_MS / 1000} s`);
+      }
       connected = false;
       warned = true;
       const hint = backend.kind === "mock" ? " (is the service running? `cargo run`)" : "";

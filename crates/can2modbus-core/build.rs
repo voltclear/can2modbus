@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     compile_protos(&manifest_dir)?;
-    build_info(&manifest_dir);
+    get_build_info(&manifest_dir);
     Ok(())
 }
 
@@ -24,7 +24,9 @@ fn compile_protos(manifest_dir: &Path) -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
-fn git(dir: &Path, args: &[&str]) -> Option<String> {
+/// Runs `git <args>` in `dir` and returns its trimmed output, or `None` if git
+/// is missing or fails. Used for the commit hash and the related git queries.
+fn run_git(dir: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new("git")
         .args(args)
         .current_dir(dir)
@@ -35,11 +37,11 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-fn build_info(dir: &Path) {
+fn get_build_info(dir: &Path) {
     // Short commit hash, with "-dirty" if tracked files had uncommitted changes.
-    let commit = git(dir, &["rev-parse", "--short=10", "HEAD"])
+    let commit = run_git(dir, &["rev-parse", "--short=10", "HEAD"])
         .map(|hash| {
-            let dirty = git(dir, &["status", "--porcelain", "--untracked-files=no"])
+            let dirty = run_git(dir, &["status", "--porcelain", "--untracked-files=no"])
                 .is_some_and(|s| !s.is_empty());
             if dirty {
                 format!("{hash}-dirty")
@@ -56,12 +58,12 @@ fn build_info(dir: &Path) {
     println!("cargo:rustc-env=CAN2MODBUS_GIT_COMMIT={commit}");
 
     // Re-run when the checked-out commit or the index changes.
-    if let Some(git_dir) = git(dir, &["rev-parse", "--absolute-git-dir"]) {
+    if let Some(git_dir) = run_git(dir, &["rev-parse", "--absolute-git-dir"]) {
         let git_dir = PathBuf::from(git_dir);
         for file in ["HEAD", "index", "packed-refs"] {
             println!("cargo:rerun-if-changed={}", git_dir.join(file).display());
         }
-        if let Some(head_ref) = git(dir, &["symbolic-ref", "-q", "HEAD"]) {
+        if let Some(head_ref) = run_git(dir, &["symbolic-ref", "-q", "HEAD"]) {
             println!(
                 "cargo:rerun-if-changed={}",
                 git_dir.join(head_ref).display()
@@ -81,12 +83,12 @@ fn build_info(dir: &Path) {
         });
     println!(
         "cargo:rustc-env=CAN2MODBUS_BUILD_DATE={}",
-        utc_timestamp(secs)
+        get_utc_timestamp(secs)
     );
 }
 
 /// `YYYY-MM-DDTHH:MM:SSZ` for seconds since the Unix epoch.
-fn utc_timestamp(secs: u64) -> String {
+fn get_utc_timestamp(secs: u64) -> String {
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;
     // Civil-from-days (Howard Hinnant), valid for all dates after 1970.
