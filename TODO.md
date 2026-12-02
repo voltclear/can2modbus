@@ -48,7 +48,7 @@
 
 ## Modbus
 
-- [x] Modbus TCP server on `--modbus-bind` (default `0.0.0.0:502`), read-only:
+- [x] Modbus TCP server on `--modbus-bind` (default `127.0.0.1:512`), read-only:
   function 04, input registers 0–15. Registers 0–1 hold the heartbeat sequence
   number (u32, high word first).
 - [ ] Map decoded DBC signals to Modbus registers (from register 2).

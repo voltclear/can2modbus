@@ -38,7 +38,7 @@ Needs only Rust; the root `cargo` commands skip the Tauri crate.
 
 ```bash
 cargo run -- --help
-cargo run -- --can-interface can0 --modbus-bind 0.0.0.0:502
+cargo run -- --can-interface can0 --modbus-bind 0.0.0.0:502   # serve the network on the standard port
 cargo run -- --can-interface slcan:COM5 --can-bitrate 250000
 cargo run -- --can-interface sim          # simulated CAN traffic, no hardware
 cargo run -- --json --duration-secs 5     # JSON status lines, exit after 5s
@@ -120,8 +120,11 @@ SLCAN speed limit.
 
 ## Modbus server
 
-The bridge serves Modbus TCP on **`0.0.0.0:502`** (all network interfaces of
-the computer). Clients connect to the computer's IP address, port 502. The UI
+By default the bridge serves Modbus TCP on **`127.0.0.1:512`**, so only clients
+on the same computer can connect (to `127.0.0.1`, port 512). To accept clients
+from the network, listen on all interfaces, e.g. `--modbus-bind 0.0.0.0:512`
+(or the standard Modbus port, `0.0.0.0:502`); clients then connect to the
+computer's IP address. The UI
 shows the address and whether the server is listening, and every heartbeat
 carries it in `modbus_addr`. In browser dev mode the UI takes it from the
 service's heartbeats, since the mock backend can't know it. Change it
@@ -141,8 +144,9 @@ start again from 0 when the service restarts. Reads outside 0–15 get exception
 02 (Illegal Data Address). Any unit ID is
 accepted. The server starts and stops with the bridge (Start/Stop in the app).
 
-**Port 502 on Linux** is a privileged port: as a normal user, starting the
-server fails with "Permission denied". The bridge keeps running and reports the
+**Ports below 1024 on Linux**, including the default 512 and the standard 502,
+are privileged: as a normal user, starting the server fails with "Permission
+denied". The bridge keeps running and reports the
 error. Either run as root (typical for the embedded target), allow the binary
 to use low ports, or use a port of 1024 or above for development:
 
@@ -151,8 +155,8 @@ sudo setcap cap_net_bind_service=+ep target/release/can2modbus
 cargo run -- --modbus-bind 0.0.0.0:1502
 ```
 
-Windows and macOS allow port 502 without extra rights (Windows may ask to allow
-the program through the firewall).
+Windows and macOS allow these ports without extra rights (Windows may ask to
+allow the program through the firewall when listening on the network).
 
 ## Heartbeat
 

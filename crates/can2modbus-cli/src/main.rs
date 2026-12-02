@@ -46,8 +46,9 @@ struct Args {
     #[arg(long)]
     list_can_ports: bool,
 
-    /// Address of the Modbus TCP server; 0.0.0.0 = all network interfaces.
-    /// On Linux, port 502 needs root or CAP_NET_BIND_SERVICE
+    /// Address of the Modbus TCP server: 127.0.0.1 = this computer only,
+    /// 0.0.0.0 = all network interfaces. On Linux, ports below 1024 (such as
+    /// the default 512) need root or CAP_NET_BIND_SERVICE
     #[arg(long, value_name = "ADDR", env = MODBUS_BIND_ENV, default_value_t = modbus::DEFAULT_BIND)]
     modbus_bind: SocketAddr,
 

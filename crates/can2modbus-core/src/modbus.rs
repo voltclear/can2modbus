@@ -20,11 +20,12 @@ use tokio::sync::oneshot;
 use tokio_modbus::server::tcp::{accept_tcp_connection, Server};
 use tokio_modbus::{ExceptionCode, Request, Response};
 
-/// Standard Modbus TCP port.
-pub const DEFAULT_PORT: u16 = 502;
-/// Listen on all network interfaces, port 502.
+/// Default port. (The standard Modbus TCP port is 502.)
+pub const DEFAULT_PORT: u16 = 512;
+/// Default address: this computer only (loopback), port 512. Use `0.0.0.0` to
+/// accept clients from the network.
 pub const DEFAULT_BIND: SocketAddr =
-    SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED), DEFAULT_PORT);
+    SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), DEFAULT_PORT);
 /// Number of input registers served (addresses `0..INPUT_REGISTER_COUNT`).
 pub const INPUT_REGISTER_COUNT: u16 = 16;
 /// Input registers `SEQUENCE_REGISTER` and `SEQUENCE_REGISTER + 1`: sequence
@@ -187,7 +188,7 @@ impl Drop for ModbusServer {
     }
 }
 
-/// Adds the address, and a hint for the usual Linux problem with port 502.
+/// Adds the address, and a hint for the usual Linux problem with ports below 1024.
 fn bind_error(bind: SocketAddr, e: io::Error) -> io::Error {
     let hint = if e.kind() == io::ErrorKind::PermissionDenied && bind.port() < 1024 {
         format!(

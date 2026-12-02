@@ -115,7 +115,7 @@ impl BridgeConfig {
         }
         if let Some(bind) = modbus_bind {
             config.modbus_bind = bind.parse().map_err(|_| {
-                format!("invalid Modbus address `{bind}` (expected e.g. 0.0.0.0:502)")
+                format!("invalid Modbus address `{bind}` (expected e.g. 127.0.0.1:512)")
             })?;
         }
         Ok(config)
@@ -381,7 +381,7 @@ fn run_worker(config: &BridgeConfig, counters: &Counters) {
 mod tests {
     use super::*;
 
-    /// Modbus on a free loopback port, so tests don't need port 502.
+    /// Modbus on a free loopback port, so tests don't need port 512.
     fn test_config() -> BridgeConfig {
         BridgeConfig {
             modbus_bind: "127.0.0.1:0".parse().unwrap(),
