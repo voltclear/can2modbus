@@ -1,5 +1,6 @@
 //! `can2modbus` — stand-alone command-line binary.
 
+use can2modbus_core::can::{self, slcan, CanInterface};
 use can2modbus_core::heartbeat::{
     HeartbeatConfig, HeartbeatReceiver, HeartbeatSender, ReceivedPacket, DEFAULT_PORT,
     DEFAULT_SERVICE_NAME, MULTICAST_GROUP,
@@ -7,7 +8,9 @@ use can2modbus_core::heartbeat::{
 use can2modbus_core::logging::{self, Level, LogConfig};
 use can2modbus_core::ws::{WsMessage, WsServer, DEFAULT_WS_PORT};
 use can2modbus_core::{error, info, notice, warning};
-use can2modbus_core::{Bridge, BridgeConfig, Status, NAME, REPOSITORY};
+use can2modbus_core::{
+    Bridge, BridgeConfig, Status, CAN_BITRATE_ENV, CAN_INTERFACE_ENV, NAME, REPOSITORY,
+};
 use clap::Parser;
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -24,9 +27,21 @@ use std::time::{Duration, Instant};
     after_help = concat!("Project: ", env!("CARGO_PKG_REPOSITORY"))
 )]
 struct Args {
-    /// CAN interface to listen on
-    #[arg(long, default_value = "can0")]
-    can_interface: String,
+    /// CAN interface: a SocketCAN interface such as can0 (Linux only),
+    /// `slcan` (the CANable adapter plugged in), `slcan:<serial port>`
+    /// (e.g. slcan:COM5, slcan:/dev/cu.usbmodem1101, slcan:/dev/ttyACM0),
+    /// or `sim` (simulated traffic)
+    #[arg(long, value_name = "IF", env = CAN_INTERFACE_ENV, default_value = can::DEFAULT_INTERFACE)]
+    can_interface: CanInterface,
+
+    /// CAN bitrate in bit/s for slcan: 10000 to 1000000 [default: 500000].
+    /// SocketCAN interfaces keep the bitrate set with `ip link`
+    #[arg(long, value_name = "BPS", env = CAN_BITRATE_ENV, value_parser = parse_bitrate)]
+    can_bitrate: Option<u32>,
+
+    /// Print the serial ports (to find an slcan adapter) and exit
+    #[arg(long)]
+    list_can_ports: bool,
 
     /// Address for the Modbus TCP server
     #[arg(long, default_value = "0.0.0.0:502")]
@@ -85,6 +100,12 @@ struct Args {
     no_log_file: bool,
 }
 
+fn parse_bitrate(s: &str) -> Result<u32, String> {
+    let bitrate = s.parse().map_err(|e| format!("{e}"))?;
+    slcan::bitrate_command(bitrate).map_err(|e| e.to_string())?;
+    Ok(bitrate)
+}
+
 /// Log file name in the default log directory.
 const LOG_FILE_NAME: &str = "can2modbus.log";
 
@@ -103,6 +124,24 @@ fn start_ws(args: &Args) -> Option<WsServer> {
     }
 }
 
+fn list_can_ports() -> ExitCode {
+    match slcan::list_ports() {
+        Ok(ports) if ports.is_empty() => println!("no serial ports found"),
+        Ok(ports) => {
+            for port in ports {
+                let mark = if port.is_canable { "  <- CANable" } else { "" };
+                println!("slcan:{:<28} {}{mark}", port.name, port.description);
+            }
+        }
+        Err(e) => {
+            // Runs before logging is set up, so no log file is written.
+            eprintln!("cannot list serial ports: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 fn print_status(status: &Status, json: bool) {
     if json {
         println!(
@@ -111,9 +150,10 @@ fn print_status(status: &Status, json: bool) {
         );
     } else {
         println!(
-            "[{:?}] uptime={}s can_rx={} modbus_req={} errors={}",
+            "[{:?}] uptime={}s can={} can_rx={} modbus_req={} errors={}",
             status.state,
             status.uptime_secs,
+            if status.can_connected { "up" } else { "down" },
             status.can_frames_rx,
             status.modbus_requests,
             status.errors
@@ -230,6 +270,7 @@ fn run(args: &Args, stop: &Receiver<()>, deadline: Option<Instant>) -> ExitCode 
 
     let bridge = Bridge::new(BridgeConfig {
         can_interface: args.can_interface.clone(),
+        can_bitrate: args.can_bitrate,
         modbus_bind: args.modbus_bind.clone(),
     });
 
@@ -265,6 +306,9 @@ fn run(args: &Args, stop: &Receiver<()>, deadline: Option<Instant>) -> ExitCode 
 
 fn main() -> ExitCode {
     let args = Args::parse();
+    if args.list_can_ports {
+        return list_can_ports();
+    }
     logging::init(
         NAME,
         &LogConfig {

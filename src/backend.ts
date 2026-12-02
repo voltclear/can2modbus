@@ -50,10 +50,16 @@ function createMockBackend(): Backend {
     return {
       state: startedAt !== null ? "running" : "stopped",
       uptimeSecs: startedAt !== null ? Math.floor((now - startedAt) / 1000) : 0,
+      canConnected: startedAt !== null,
+      canError: null,
       canFramesRx,
       modbusRequests,
       errors: 0,
-      config: { canInterface: "can0 (mock)", modbusBind: "0.0.0.0:502 (mock)" },
+      config: {
+        canInterface: "can0 (mock)",
+        canBitrate: null,
+        modbusBind: "0.0.0.0:502 (mock)",
+      },
     };
   };
 

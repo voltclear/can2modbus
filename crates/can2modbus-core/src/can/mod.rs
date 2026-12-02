@@ -1,0 +1,382 @@
+//! CAN bus access: one [`CanBus`] trait with a backend per kind of adapter.
+//!
+//! | Interface           | Backend                         | Platforms              |
+//! |---------------------|---------------------------------|------------------------|
+//! | `can0`, `vcan0`, …  | SocketCAN ([`socketcan`])       | Linux                  |
+//! | `slcan`             | SLCAN, first CANable found      | Linux, macOS, Windows  |
+//! | `slcan:<port>`      | SLCAN on that serial port       | Linux, macOS, Windows  |
+//! | `sim`               | Simulated traffic, no hardware  | all                    |
+//!
+//! SLCAN ([`slcan`]) is the text protocol of CANable-style USB adapters (e.g.
+//! the MKS CANable 2.0 with its stock firmware), which show up as a serial
+//! port: `COM5` on Windows, `/dev/cu.usbmodem…` on macOS, `/dev/ttyACM0` on
+//! Linux. No driver is needed.
+//!
+//! Frames are [`CanFrame`]s, which implement [`embedded_can::Frame`], so they
+//! can be passed straight to the code generated from the DBC files, e.g.
+//! `can_messages::example::Messages::from_can_message(frame.id(), frame.data())`.
+//!
+//! Only classic CAN (up to 8 data bytes) is supported; see TODO.md for CAN FD.
+
+pub mod slcan;
+#[cfg(target_os = "linux")]
+pub mod socketcan;
+
+use embedded_can::{ExtendedId, Frame, Id, StandardId};
+use std::collections::VecDeque;
+use std::fmt;
+use std::io;
+use std::str::FromStr;
+use std::time::{Duration, Instant};
+
+/// Default `--can-interface`: SocketCAN `can0` on Linux, the first CANable
+/// found over SLCAN elsewhere.
+#[cfg(target_os = "linux")]
+pub const DEFAULT_INTERFACE: &str = "can0";
+/// Default `--can-interface`: SocketCAN `can0` on Linux, the first CANable
+/// found over SLCAN elsewhere.
+#[cfg(not(target_os = "linux"))]
+pub const DEFAULT_INTERFACE: &str = "slcan";
+
+/// Bus bitrate used by SLCAN when none is given. SocketCAN interfaces are
+/// configured outside this program (`ip link set can0 type can bitrate …`).
+pub const DEFAULT_BITRATE: u32 = 500_000;
+
+/// A classic CAN 2.0 frame (standard or extended ID, data or remote).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct CanFrame {
+    id: Id,
+    remote: bool,
+    len: u8,
+    data: [u8; 8],
+}
+
+impl CanFrame {
+    /// Copies any [`embedded_can::Frame`] (e.g. a SocketCAN frame).
+    pub fn from_frame(frame: &impl Frame) -> Self {
+        let mut data = [0; 8];
+        let len = frame.dlc().min(8);
+        if !frame.is_remote_frame() {
+            data[..len].copy_from_slice(&frame.data()[..len]);
+        }
+        Self {
+            id: frame.id(),
+            remote: frame.is_remote_frame(),
+            len: len as u8,
+            data,
+        }
+    }
+
+    /// The CAN ID as a number, without the standard/extended distinction.
+    pub fn raw_id(&self) -> u32 {
+        match self.id {
+            Id::Standard(id) => u32::from(id.as_raw()),
+            Id::Extended(id) => id.as_raw(),
+        }
+    }
+}
+
+impl Frame for CanFrame {
+    fn new(id: impl Into<Id>, data: &[u8]) -> Option<Self> {
+        if data.len() > 8 {
+            return None;
+        }
+        let mut bytes = [0; 8];
+        bytes[..data.len()].copy_from_slice(data);
+        Some(Self {
+            id: id.into(),
+            remote: false,
+            len: data.len() as u8,
+            data: bytes,
+        })
+    }
+
+    fn new_remote(id: impl Into<Id>, dlc: usize) -> Option<Self> {
+        if dlc > 8 {
+            return None;
+        }
+        Some(Self {
+            id: id.into(),
+            remote: true,
+            len: dlc as u8,
+            data: [0; 8],
+        })
+    }
+
+    fn is_extended(&self) -> bool {
+        matches!(self.id, Id::Extended(_))
+    }
+
+    fn is_remote_frame(&self) -> bool {
+        self.remote
+    }
+
+    fn id(&self) -> Id {
+        self.id
+    }
+
+    fn dlc(&self) -> usize {
+        usize::from(self.len)
+    }
+
+    /// Empty for remote frames.
+    fn data(&self) -> &[u8] {
+        if self.remote {
+            &[]
+        } else {
+            &self.data[..usize::from(self.len)]
+        }
+    }
+}
+
+/// candump style: `123#DEADBEEF`, `18FEF1FE#01`, `123#R2`.
+impl fmt::Display for CanFrame {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.id {
+            Id::Standard(id) => write!(f, "{:03X}#", id.as_raw())?,
+            Id::Extended(id) => write!(f, "{:08X}#", id.as_raw())?,
+        }
+        if self.remote {
+            return write!(f, "R{}", self.len);
+        }
+        for byte in self.data() {
+            write!(f, "{byte:02X}")?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Debug for CanFrame {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "CanFrame({self})")
+    }
+}
+
+/// Builds a CAN ID from a raw number: standard if `extended` is false.
+pub(crate) fn make_id(raw: u32, extended: bool) -> Option<Id> {
+    if extended {
+        ExtendedId::new(raw).map(Id::Extended)
+    } else {
+        u16::try_from(raw)
+            .ok()
+            .and_then(StandardId::new)
+            .map(Id::Standard)
+    }
+}
+
+/// A CAN bus connection. Blocking; meant to be owned by one worker thread.
+pub trait CanBus: Send {
+    /// Queues a frame for transmission.
+    fn send(&mut self, frame: &CanFrame) -> io::Result<()>;
+
+    /// Waits up to `timeout` for a frame; `Ok(None)` if none arrived.
+    ///
+    /// An error means the connection is broken (e.g. the USB adapter was
+    /// unplugged); open the interface again to recover.
+    fn recv(&mut self, timeout: Duration) -> io::Result<Option<CanFrame>>;
+}
+
+/// Which CAN backend to use, parsed from `--can-interface` (see the module docs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CanInterface {
+    /// A Linux SocketCAN network interface, e.g. `can0`.
+    SocketCan(String),
+    /// An SLCAN adapter on this serial port, or the first CANable found.
+    Slcan(Option<String>),
+    /// Simulated traffic, for trying things out without hardware.
+    Simulated,
+}
+
+impl FromStr for CanInterface {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let s = s.trim();
+        match s {
+            "" => Err("the CAN interface is empty".into()),
+            "sim" => Ok(Self::Simulated),
+            "slcan" => Ok(Self::Slcan(None)),
+            _ => match s.strip_prefix("slcan:") {
+                Some("") => Err("missing serial port after `slcan:`".into()),
+                Some(port) => Ok(Self::Slcan(Some(port.into()))),
+                None if cfg!(target_os = "linux") => Ok(Self::SocketCan(s.into())),
+                None => Err(format!(
+                    "`{s}`: SocketCAN is only available on Linux; \
+                     use `slcan` or `slcan:<serial port>` for a CANable adapter"
+                )),
+            },
+        }
+    }
+}
+
+impl fmt::Display for CanInterface {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SocketCan(name) => f.write_str(name),
+            Self::Slcan(None) => f.write_str("slcan"),
+            Self::Slcan(Some(port)) => write!(f, "slcan:{port}"),
+            Self::Simulated => f.write_str("sim"),
+        }
+    }
+}
+
+/// Opens a CAN bus. `bitrate` is used by SLCAN ([`DEFAULT_BITRATE`] if
+/// `None`); SocketCAN interfaces keep the bitrate the system configured.
+pub fn open(interface: &CanInterface, bitrate: Option<u32>) -> io::Result<Box<dyn CanBus>> {
+    let with_context = |e: io::Error| io::Error::new(e.kind(), format!("{interface}: {e}"));
+    match interface {
+        #[cfg(target_os = "linux")]
+        CanInterface::SocketCan(name) => {
+            if let Some(bitrate) = bitrate {
+                crate::warning!(
+                    "--can-bitrate {bitrate} is ignored for SocketCAN; set it with \
+                     `ip link set {name} type can bitrate {bitrate}`"
+                );
+            }
+            Ok(Box::new(
+                socketcan::SocketCanBus::open(name).map_err(with_context)?,
+            ))
+        }
+        #[cfg(not(target_os = "linux"))]
+        CanInterface::SocketCan(_) => Err(with_context(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "SocketCAN is only available on Linux",
+        ))),
+        CanInterface::Slcan(port) => Ok(Box::new(
+            slcan::SlcanBus::open(port.as_deref(), bitrate.unwrap_or(DEFAULT_BITRATE))
+                .map_err(with_context)?,
+        )),
+        CanInterface::Simulated => Ok(Box::new(SimulatedBus::new())),
+    }
+}
+
+/// Fake bus for `sim`: receives a counter frame (ID 0x7FF) every 50 ms, and
+/// every frame sent to it (loopback).
+pub struct SimulatedBus {
+    next_at: Instant,
+    counter: u32,
+    loopback: VecDeque<CanFrame>,
+}
+
+impl SimulatedBus {
+    pub const ID: u16 = 0x7FF;
+    pub const PERIOD: Duration = Duration::from_millis(50);
+
+    pub fn new() -> Self {
+        Self {
+            next_at: Instant::now() + Self::PERIOD,
+            counter: 0,
+            loopback: VecDeque::new(),
+        }
+    }
+}
+
+impl Default for SimulatedBus {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CanBus for SimulatedBus {
+    fn send(&mut self, frame: &CanFrame) -> io::Result<()> {
+        self.loopback.push_back(*frame);
+        Ok(())
+    }
+
+    fn recv(&mut self, timeout: Duration) -> io::Result<Option<CanFrame>> {
+        if let Some(frame) = self.loopback.pop_front() {
+            return Ok(Some(frame));
+        }
+        let now = Instant::now();
+        if self.next_at > now + timeout {
+            std::thread::sleep(timeout);
+            return Ok(None);
+        }
+        std::thread::sleep(self.next_at.saturating_duration_since(now));
+        self.next_at += Self::PERIOD;
+        self.counter = self.counter.wrapping_add(1);
+        let id = StandardId::new(Self::ID).expect("valid standard ID");
+        Ok(CanFrame::new(id, &self.counter.to_le_bytes()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn std_frame(id: u16, data: &[u8]) -> CanFrame {
+        CanFrame::new(StandardId::new(id).unwrap(), data).unwrap()
+    }
+
+    #[test]
+    fn frame_accessors_and_display() {
+        let frame = std_frame(0x123, &[0xDE, 0xAD]);
+        assert_eq!(frame.raw_id(), 0x123);
+        assert_eq!(frame.dlc(), 2);
+        assert_eq!(frame.data(), &[0xDE, 0xAD]);
+        assert!(!frame.is_extended());
+        assert_eq!(frame.to_string(), "123#DEAD");
+
+        let ext = CanFrame::new(ExtendedId::new(0x18FE_F1FE).unwrap(), &[1]).unwrap();
+        assert!(ext.is_extended());
+        assert_eq!(ext.to_string(), "18FEF1FE#01");
+
+        let remote = CanFrame::new_remote(StandardId::new(0x10).unwrap(), 4).unwrap();
+        assert!(remote.is_remote_frame());
+        assert!(remote.data().is_empty());
+        assert_eq!(remote.to_string(), "010#R4");
+
+        assert!(CanFrame::new(StandardId::ZERO, &[0; 9]).is_none());
+        assert_eq!(CanFrame::from_frame(&ext), ext);
+    }
+
+    #[test]
+    fn parse_interface() {
+        assert_eq!("sim".parse(), Ok(CanInterface::Simulated));
+        assert_eq!("slcan".parse(), Ok(CanInterface::Slcan(None)));
+        assert_eq!(
+            "slcan:COM5".parse(),
+            Ok(CanInterface::Slcan(Some("COM5".into())))
+        );
+        assert_eq!(
+            "slcan:/dev/ttyACM0"
+                .parse::<CanInterface>()
+                .unwrap()
+                .to_string(),
+            "slcan:/dev/ttyACM0"
+        );
+        assert!("slcan:".parse::<CanInterface>().is_err());
+        assert!("".parse::<CanInterface>().is_err());
+        let can0 = "can0".parse::<CanInterface>();
+        if cfg!(target_os = "linux") {
+            assert_eq!(can0, Ok(CanInterface::SocketCan("can0".into())));
+        } else {
+            assert!(can0.is_err());
+        }
+        assert!(DEFAULT_INTERFACE.parse::<CanInterface>().is_ok());
+    }
+
+    #[test]
+    fn simulated_bus_counts_and_loops_back() {
+        let mut bus = open(&CanInterface::Simulated, None).unwrap();
+        let first = bus.recv(Duration::from_millis(200)).unwrap().unwrap();
+        let second = bus.recv(Duration::from_millis(200)).unwrap().unwrap();
+        assert_eq!(first.raw_id(), u32::from(SimulatedBus::ID));
+        assert_eq!(first.data(), &1u32.to_le_bytes());
+        assert_eq!(second.data(), &2u32.to_le_bytes());
+
+        let sent = std_frame(0x42, &[7]);
+        bus.send(&sent).unwrap();
+        assert_eq!(bus.recv(Duration::ZERO).unwrap(), Some(sent));
+    }
+
+    /// The generated DBC code accepts our frames.
+    #[test]
+    fn decodes_with_generated_dbc_code() {
+        use crate::can_messages::example::{BmsLimits, Messages};
+        let frame =
+            CanFrame::new(BmsLimits::MESSAGE_ID, &[0xC0, 0x0F, 0xE2, 0x04, 0, 0, 0, 0]).unwrap();
+        let decoded = Messages::from_can_message(frame.id(), frame.data()).unwrap();
+        assert!(matches!(decoded, Messages::BmsLimits(_)));
+    }
+}

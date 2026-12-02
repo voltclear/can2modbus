@@ -144,7 +144,14 @@ fn main() {
     logging::init(&format!("{NAME} desktop app"), &log_config);
     info!("project {REPOSITORY}");
 
-    let bridge = Bridge::new(BridgeConfig::default());
+    // Options: --can-interface <IF>, --can-bitrate <BPS>, or the
+    // CAN2MODBUS_CAN_INTERFACE / CAN2MODBUS_CAN_BITRATE environment variables.
+    let bridge_config =
+        BridgeConfig::from_args_and_env(std::env::args().skip(1)).unwrap_or_else(|e| {
+            error!("{e}; using the default CAN interface");
+            BridgeConfig::default()
+        });
+    let bridge = Bridge::new(bridge_config);
     bridge.start();
 
     tauri::Builder::default()

@@ -5,13 +5,20 @@ import type { LogLevel } from "./log";
 export type BridgeState = "running" | "stopped";
 
 export interface BridgeConfig {
+  /** `can0`, `slcan`, `slcan:<port>` or `sim`. */
   canInterface: string;
+  /** SLCAN bitrate in bit/s; `null` for the default (500000). */
+  canBitrate: number | null;
   modbusBind: string;
 }
 
 export interface Status {
   state: BridgeState;
   uptimeSecs: number;
+  /** The CAN interface is open. */
+  canConnected: boolean;
+  /** Why the CAN interface is down, if it is. */
+  canError: string | null;
   canFramesRx: number;
   modbusRequests: number;
   errors: number;

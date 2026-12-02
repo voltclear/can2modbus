@@ -18,6 +18,17 @@ function formatUptime(total: number): string {
   return `${h}:${pad(m)}:${pad(s)}`;
 }
 
+function canLinkText(status: Status): string {
+  if (status.canConnected) {
+    const bitrate = status.config.canBitrate;
+    return bitrate === null ? "connected" : `connected, ${bitrate / 1000} kbit/s`;
+  }
+  if (status.canError !== null) {
+    return `down: ${status.canError}`;
+  }
+  return "down";
+}
+
 function render(status: Status): void {
   const running = status.state === "running";
   const badge = $("state");
@@ -28,6 +39,7 @@ function render(status: Status): void {
   $("modbus").textContent = status.modbusRequests.toLocaleString();
   $("errors").textContent = status.errors.toLocaleString();
   $("can-if").textContent = status.config.canInterface;
+  $("can-link").textContent = canLinkText(status);
   $("modbus-bind").textContent = status.config.modbusBind;
   $<HTMLButtonElement>("start").disabled = running;
   $<HTMLButtonElement>("stop").disabled = !running;

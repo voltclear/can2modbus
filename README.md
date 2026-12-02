@@ -7,8 +7,8 @@ A CAN to Modbus bridge written in Rust. It ships two ways:
   app, with a TypeScript UI that shows its live status. Packaged as
   `.deb`/`.rpm`/`.AppImage` (Linux), `.app`/`.dmg` (macOS) and `.msi`/`.exe` (Windows).
 
-> The bridge currently **simulates** traffic. Real CAN reception and the Modbus
-> server go in `run_worker` in `crates/can2modbus-core/src/lib.rs`.
+> The bridge receives CAN frames (SocketCAN or SLCAN, see [CAN interfaces](#can-interfaces));
+> the Modbus server is not written yet. See [TODO.md](TODO.md).
 
 ## Layout
 
@@ -17,7 +17,7 @@ Cargo.toml                 Rust workspace (version + repository URL live here)
 proto/heartbeat.proto      Heartbeat packet definition (Rust + TS are generated from it)
 buf.gen.yaml               TypeScript code generation config (-> src/gen/)
 dbc/*.dbc                  CAN databases (Rust is generated from them)
-crates/can2modbus-core/    Bridge, heartbeat and logging, shared by the CLI and the app
+crates/can2modbus-core/    Bridge, CAN backends, heartbeat and logging, shared by the CLI and the app
 crates/can2modbus-cli/     `can2modbus` binary
 src-tauri/                 Tauri app (Rust side: commands exposing the bridge)
 src/, index.html           TypeScript frontend (Vite)
@@ -38,6 +38,8 @@ Needs only Rust; the root `cargo` commands skip the Tauri crate.
 ```bash
 cargo run -- --help
 cargo run -- --can-interface can0 --modbus-bind 0.0.0.0:502
+cargo run -- --can-interface slcan:COM5 --can-bitrate 250000
+cargo run -- --can-interface sim          # simulated CAN traffic, no hardware
 cargo run -- --json --duration-secs 5     # JSON status lines, exit after 5s
 cargo build --release                     # -> target/release/can2modbus(.exe)
 ```
@@ -71,6 +73,49 @@ npm run app:build    # package installers -> target/release/bundle/
 ```
 
 Tauri builds installers for the OS it runs on; use the Release workflow to get all three.
+
+## CAN interfaces
+
+`--can-interface` (or `CAN2MODBUS_CAN_INTERFACE`) chooses the backend
+(`crates/can2modbus-core/src/can/`):
+
+| Interface | Backend | Platforms |
+|---|---|---|
+| `can0`, `vcan0`, … | SocketCAN | Linux (default: `can0`) |
+| `slcan` | SLCAN, the one CANable adapter plugged in | Linux, macOS, Windows (default on macOS/Windows) |
+| `slcan:<port>` | SLCAN on that serial port | Linux, macOS, Windows |
+| `sim` | simulated frames (ID 0x7FF every 50 ms) | all |
+
+**SocketCAN** is for Linux, including the embedded target. The interface must
+already be configured and up; this program doesn't change its bitrate:
+
+```bash
+sudo ip link set can0 type can bitrate 500000
+sudo ip link set can0 up
+```
+
+**SLCAN** is for CANable-style USB adapters such as the MKS CANable 2.0 with
+its stock (slcan) firmware. The adapter shows up as a serial port and needs no
+driver. The bitrate is set by this program with `--can-bitrate` (or
+`CAN2MODBUS_CAN_BITRATE`): 10000, 20000, 50000, 100000, 125000, 250000,
+500000 (default), 750000 or 1000000.
+
+```bash
+cargo run -- --list-can-ports                         # find the adapter's port
+cargo run -- --can-interface slcan:COM5               # Windows
+cargo run -- --can-interface slcan:/dev/cu.usbmodem1101   # macOS
+cargo run -- --can-interface slcan:/dev/ttyACM0       # Linux
+```
+
+The desktop app takes the same `--can-interface` / `--can-bitrate` options and
+environment variables, e.g. `CAN2MODBUS_CAN_INTERFACE=sim npm run app:dev`.
+
+If the interface can't be opened, or breaks (e.g. the adapter is unplugged),
+the bridge keeps running and retries every second. The status shows the CAN
+link state and the reason (`canConnected`, `canError`), and each new failure
+counts as an error. Received frames are logged at `--log-level debug`. Only
+classic CAN is supported for now; see [TODO.md](TODO.md) for CAN FD and the
+SLCAN speed limit.
 
 ## Heartbeat
 

@@ -20,9 +20,17 @@ log = "0.4"
 dirs = "7"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
-# Needed by the code generated from dbc/*.dbc (src/can_messages/).
+# Needed by the code generated from dbc/*.dbc (src/can_messages/); embedded-can
+# is also the frame trait of src/can/.
 bitvec = { version = "1", default-features = false }
 embedded-can = "0.4"
+# SLCAN adapters such as the CANable (src/can/slcan.rs). Without libudev so it
+# builds without system libraries; Linux port detection then reads /sys.
+serialport = { version = "4", default-features = false }
+
+# Linux SocketCAN (src/can/socketcan.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+socketcan = { version = "4", default-features = false }
 
 [build-dependencies]
 # Generates Rust code from dbc/*.dbc (see build.rs).
