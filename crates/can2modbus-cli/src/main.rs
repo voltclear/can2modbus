@@ -6,10 +6,12 @@ use can2modbus_core::heartbeat::{
     DEFAULT_SERVICE_NAME, MULTICAST_GROUP,
 };
 use can2modbus_core::logging::{self, Level, LogConfig};
+use can2modbus_core::modbus;
 use can2modbus_core::ws::{WsMessage, WsServer, DEFAULT_WS_PORT};
 use can2modbus_core::{error, info, notice, warning};
 use can2modbus_core::{
-    Bridge, BridgeConfig, Status, CAN_BITRATE_ENV, CAN_INTERFACE_ENV, NAME, REPOSITORY,
+    Bridge, BridgeConfig, Status, CAN_BITRATE_ENV, CAN_INTERFACE_ENV, MODBUS_BIND_ENV, NAME,
+    REPOSITORY,
 };
 use clap::Parser;
 use std::io::ErrorKind;
@@ -17,6 +19,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[derive(Parser, Debug)]
@@ -43,9 +46,10 @@ struct Args {
     #[arg(long)]
     list_can_ports: bool,
 
-    /// Address for the Modbus TCP server
-    #[arg(long, default_value = "0.0.0.0:502")]
-    modbus_bind: String,
+    /// Address of the Modbus TCP server; 0.0.0.0 = all network interfaces.
+    /// On Linux, port 502 needs root or CAP_NET_BIND_SERVICE
+    #[arg(long, value_name = "ADDR", env = MODBUS_BIND_ENV, default_value_t = modbus::DEFAULT_BIND)]
+    modbus_bind: SocketAddr,
 
     /// Status print interval in milliseconds
     #[arg(long, default_value_t = 1000)]
@@ -150,11 +154,14 @@ fn print_status(status: &Status, json: bool) {
         );
     } else {
         println!(
-            "[{:?}] uptime={}s can={} can_rx={} modbus_req={} errors={}",
+            "[{:?}] uptime={}s can={} can_rx={} modbus={} modbus_req={} errors={}",
             status.state,
             status.uptime_secs,
             if status.can_connected { "up" } else { "down" },
             status.can_frames_rx,
+            status
+                .modbus_address
+                .map_or("down".to_string(), |a| a.to_string()),
             status.modbus_requests,
             status.errors
         );
@@ -184,15 +191,21 @@ fn print_packet(packet: &ReceivedPacket, json: bool) {
                 "serviceName": hb.service_name,
                 "serialNumber": hb.serial_number,
                 "sequenceNumber": hb.sequence_number,
+                "modbusAddr": hb.modbus_addr,
             })
         ),
         Ok(hb) => println!(
-            "{} from {}  service={} serial={} seq={}",
+            "{} from {}  service={} serial={} seq={} modbus={}",
             time_of_day(received_at_ms),
             packet.source,
             hb.service_name,
             hb.serial_number,
-            hb.sequence_number
+            hb.sequence_number,
+            if hb.modbus_addr.is_empty() {
+                "down"
+            } else {
+                hb.modbus_addr.as_str()
+            }
         ),
         Err(e) => warning!(
             "undecodable packet from {} ({} bytes): {e}",
@@ -249,6 +262,14 @@ fn listen(args: &Args, stop: &Receiver<()>, deadline: Option<Instant>) -> ExitCo
 }
 
 fn run(args: &Args, stop: &Receiver<()>, deadline: Option<Instant>) -> ExitCode {
+    // Started first, so the first heartbeat already carries the Modbus address.
+    let bridge = Arc::new(Bridge::new(BridgeConfig {
+        can_interface: args.can_interface.clone(),
+        can_bitrate: args.can_bitrate,
+        modbus_bind: args.modbus_bind,
+    }));
+    bridge.start();
+
     let ws = start_ws(args);
     let config = HeartbeatConfig {
         service_name: args.service_name.clone(),
@@ -256,11 +277,18 @@ fn run(args: &Args, stop: &Receiver<()>, deadline: Option<Instant>) -> ExitCode 
         port: args.heartbeat_port,
         interface: args.heartbeat_interface,
     };
-    let heartbeat = match HeartbeatSender::start_with_observer(config, move |sent| {
-        if let Some(ws) = &ws {
-            ws.broadcast(&WsMessage::heartbeat(sent));
-        }
-    }) {
+    let (addr_bridge, sent_bridge) = (Arc::clone(&bridge), Arc::clone(&bridge));
+    let heartbeat = match HeartbeatSender::start_with(
+        config,
+        move || addr_bridge.modbus_address(),
+        move |sent| {
+            // Heartbeat sequence number -> Modbus input registers 0–1.
+            sent_bridge.record_heartbeat(sent);
+            if let Some(ws) = &ws {
+                ws.broadcast(&WsMessage::heartbeat(sent));
+            }
+        },
+    ) {
         Ok(h) => h,
         Err(e) => {
             error!("cannot start heartbeat: {e}");
@@ -268,13 +296,6 @@ fn run(args: &Args, stop: &Receiver<()>, deadline: Option<Instant>) -> ExitCode 
         }
     };
 
-    let bridge = Bridge::new(BridgeConfig {
-        can_interface: args.can_interface.clone(),
-        can_bitrate: args.can_bitrate,
-        modbus_bind: args.modbus_bind.clone(),
-    });
-
-    bridge.start();
     notice!("running (Ctrl+C to stop)");
     let interval = Duration::from_millis(args.interval_ms.max(10));
 

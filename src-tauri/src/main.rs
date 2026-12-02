@@ -19,6 +19,7 @@ use can2modbus_core::{
 };
 use serde::Serialize;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::Arc;
 use tauri::{RunEvent, State};
 
 #[derive(Serialize)]
@@ -61,18 +62,18 @@ fn app_info() -> AppInfo {
 }
 
 #[tauri::command]
-fn get_status(bridge: State<'_, Bridge>) -> Status {
+fn get_status(bridge: State<'_, Arc<Bridge>>) -> Status {
     bridge.status()
 }
 
 #[tauri::command]
-fn start_bridge(bridge: State<'_, Bridge>) -> Status {
+fn start_bridge(bridge: State<'_, Arc<Bridge>>) -> Status {
     bridge.start();
     bridge.status()
 }
 
 #[tauri::command]
-fn stop_bridge(bridge: State<'_, Bridge>) -> Status {
+fn stop_bridge(bridge: State<'_, Arc<Bridge>>) -> Status {
     bridge.stop();
     bridge.status()
 }
@@ -94,7 +95,9 @@ fn heartbeat_info(heartbeat: State<'_, HeartbeatState>) -> HeartbeatInfo {
     heartbeat.info.clone()
 }
 
-fn start_heartbeat() -> HeartbeatState {
+/// Starts the heartbeat; each one carries `bridge`'s current Modbus address,
+/// and its sequence number goes into the bridge's Modbus input registers 0–1.
+fn start_heartbeat(bridge: Arc<Bridge>) -> HeartbeatState {
     let config = HeartbeatConfig::default();
     // Port 0: the OS picks a free port, so the app never clashes with the CLI.
     let ws_bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
@@ -106,11 +109,18 @@ fn start_heartbeat() -> HeartbeatState {
         }
     };
     let ws_url = ws.as_ref().map(WsServer::url);
-    let (sender, sender_error) = match HeartbeatSender::start_with_observer(config, move |sent| {
-        if let Some(ws) = &ws {
-            ws.broadcast(&WsMessage::heartbeat(sent));
-        }
-    }) {
+    let addr_bridge = Arc::clone(&bridge);
+    let (sender, sender_error) = match HeartbeatSender::start_with(
+        config,
+        move || addr_bridge.modbus_address(),
+        move |sent| {
+            // Heartbeat sequence number -> Modbus input registers 0–1.
+            bridge.record_heartbeat(sent);
+            if let Some(ws) = &ws {
+                ws.broadcast(&WsMessage::heartbeat(sent));
+            }
+        },
+    ) {
         Ok(s) => (Some(s), None),
         Err(e) => {
             error!("cannot start the heartbeat: {e}");
@@ -144,20 +154,22 @@ fn main() {
     logging::init(&format!("{NAME} desktop app"), &log_config);
     info!("project {REPOSITORY}");
 
-    // Options: --can-interface <IF>, --can-bitrate <BPS>, or the
-    // CAN2MODBUS_CAN_INTERFACE / CAN2MODBUS_CAN_BITRATE environment variables.
+    // Options: --can-interface <IF>, --can-bitrate <BPS>, --modbus-bind <ADDR>,
+    // or the CAN2MODBUS_CAN_INTERFACE / CAN2MODBUS_CAN_BITRATE /
+    // CAN2MODBUS_MODBUS_BIND environment variables.
     let bridge_config =
         BridgeConfig::from_args_and_env(std::env::args().skip(1)).unwrap_or_else(|e| {
-            error!("{e}; using the default CAN interface");
+            error!("{e}; using the default bridge settings");
             BridgeConfig::default()
         });
-    let bridge = Bridge::new(bridge_config);
+    let bridge = Arc::new(Bridge::new(bridge_config));
     bridge.start();
+    let heartbeat = start_heartbeat(Arc::clone(&bridge));
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(bridge)
-        .manage(start_heartbeat())
+        .manage(heartbeat)
         .invoke_handler(tauri::generate_handler![
             app_info,
             get_status,

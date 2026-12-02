@@ -7,8 +7,9 @@ A CAN to Modbus bridge written in Rust. It ships two ways:
   app, with a TypeScript UI that shows its live status. Packaged as
   `.deb`/`.rpm`/`.AppImage` (Linux), `.app`/`.dmg` (macOS) and `.msi`/`.exe` (Windows).
 
-> The bridge receives CAN frames (SocketCAN or SLCAN, see [CAN interfaces](#can-interfaces));
-> the Modbus server is not written yet. See [TODO.md](TODO.md).
+> The bridge receives CAN frames (SocketCAN or SLCAN, see [CAN interfaces](#can-interfaces))
+> and runs a read-only [Modbus TCP server](#modbus-server). CAN signals are not
+> mapped to registers yet; see [TODO.md](TODO.md).
 
 ## Layout
 
@@ -17,7 +18,7 @@ Cargo.toml                 Rust workspace (version + repository URL live here)
 proto/heartbeat.proto      Heartbeat packet definition (Rust + TS are generated from it)
 buf.gen.yaml               TypeScript code generation config (-> src/gen/)
 dbc/*.dbc                  CAN databases (Rust is generated from them)
-crates/can2modbus-core/    Bridge, CAN backends, heartbeat and logging, shared by the CLI and the app
+crates/can2modbus-core/    Bridge, CAN backends, Modbus server, heartbeat and logging, shared by the CLI and the app
 crates/can2modbus-cli/     `can2modbus` binary
 src-tauri/                 Tauri app (Rust side: commands exposing the bridge)
 src/, index.html           TypeScript frontend (Vite)
@@ -117,6 +118,42 @@ counts as an error. Received frames are logged at `--log-level debug`. Only
 classic CAN is supported for now; see [TODO.md](TODO.md) for CAN FD and the
 SLCAN speed limit.
 
+## Modbus server
+
+The bridge serves Modbus TCP on **`0.0.0.0:502`** (all network interfaces of
+the computer). Clients connect to the computer's IP address, port 502. The UI
+shows the address and whether the server is listening, and every heartbeat
+carries it in `modbus_addr`. In browser dev mode the UI takes it from the
+service's heartbeats, since the mock backend can't know it. Change it
+with `--modbus-bind <ADDR>` or `CAN2MODBUS_MODBUS_BIND` (CLI and desktop app).
+
+| Function | Registers | Content |
+|---|---|---|
+| 04 Read Input Registers | 0–1 (30001–30002) | heartbeat `sequence_number`, 32-bit unsigned, high word first (goes up once per second) |
+| 04 Read Input Registers | 2–15 (30003–30016) | 0 for now (CAN signals go here) |
+| anything else | | exception 01 (Illegal Function) |
+
+Register 0 is the high word and register 1 the low word, so the value is
+`reg0 × 65536 + reg1`. In most Modbus tools that is "32-bit unsigned, big-endian"
+(also called ABCD). The registers match the `sequence_number` of the latest
+heartbeat, so they keep counting while the bridge is stopped and started, and
+start again from 0 when the service restarts. Reads outside 0–15 get exception
+02 (Illegal Data Address). Any unit ID is
+accepted. The server starts and stops with the bridge (Start/Stop in the app).
+
+**Port 502 on Linux** is a privileged port: as a normal user, starting the
+server fails with "Permission denied". The bridge keeps running and reports the
+error. Either run as root (typical for the embedded target), allow the binary
+to use low ports, or use a port of 1024 or above for development:
+
+```bash
+sudo setcap cap_net_bind_service=+ep target/release/can2modbus
+cargo run -- --modbus-bind 0.0.0.0:1502
+```
+
+Windows and macOS allow port 502 without extra rights (Windows may ask to allow
+the program through the firewall).
+
 ## Heartbeat
 
 Every running instance (CLI or desktop app) sends a heartbeat once per second as
@@ -129,6 +166,11 @@ The payload is the protobuf message `Heartbeat` from
 | `service_name`    | `string` | `"can2modbus"` | `--service-name`             |
 | `serial_number`   | `uint32` | `0`            | `--serial-number`            |
 | `sequence_number` | `uint32` | starts at `0`  | +1 per packet, wraps at 2³²  |
+| `modbus_addr`     | `string` | `""`           | Modbus server address, e.g. `0.0.0.0:1502`; empty while it isn't running |
+
+A Modbus client can find the service from the heartbeat: connect to the
+packet's source IP on the port in `modbus_addr` (`0.0.0.0` or `::` means the
+server listens on every interface).
 
 The service delivers each heartbeat two ways:
 

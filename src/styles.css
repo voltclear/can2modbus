@@ -114,6 +114,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 h2 { margin: 0; font-size: 1.05rem; }
 .muted { color: var(--muted); font-size: 0.85rem; margin: 0; }
+.hint { margin: -4px 0 16px; overflow-wrap: anywhere; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 .table-wrap { overflow-x: auto; }

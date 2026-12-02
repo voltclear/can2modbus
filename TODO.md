@@ -48,5 +48,10 @@
 
 ## Modbus
 
-- [ ] Modbus TCP server on `--modbus-bind`.
-- [ ] Map decoded DBC signals to Modbus registers.
+- [x] Modbus TCP server on `--modbus-bind` (default `0.0.0.0:502`), read-only:
+  function 04, input registers 0–15. Registers 0–1 hold the heartbeat sequence
+  number (u32, high word first).
+- [ ] Map decoded DBC signals to Modbus registers (from register 2).
+- [ ] Writes (function 06/16 to holding registers) turned into CAN frames.
+- [ ] Show the computer's IP addresses in the app. `0.0.0.0` isn't an address
+  a client can connect to.

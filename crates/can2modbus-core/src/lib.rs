@@ -4,7 +4,9 @@
 //! Tauri desktop app, so all real work belongs here.
 //!
 //! The worker receives CAN frames through [`can`] (SocketCAN, SLCAN or
-//! simulated); the Modbus server is still to be added (see TODO.md).
+//! simulated), and the [`modbus`] TCP server lets clients read the registers.
+//! Mapping CAN signals to registers is still to do (see TODO.md); for now input
+//! registers 0–1 hold the heartbeat sequence number ([`Bridge::record_heartbeat`]).
 
 /// CAN bus access: SocketCAN (Linux) and SLCAN adapters (all platforms).
 pub mod can;
@@ -13,10 +15,14 @@ pub mod can;
 pub mod can_messages;
 pub mod heartbeat;
 pub mod logging;
+/// Modbus TCP server.
+pub mod modbus;
 pub mod ws;
 
 use can::{CanBus, CanInterface};
+use modbus::{ModbusServer, Registers};
 use serde::Serialize;
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -41,8 +47,9 @@ pub struct BridgeConfig {
     /// Bus bitrate in bit/s for SLCAN; `None` for the default
     /// ([`can::DEFAULT_BITRATE`]). SocketCAN keeps the system's setting.
     pub can_bitrate: Option<u32>,
-    /// Address the Modbus TCP server binds to.
-    pub modbus_bind: String,
+    /// Address the Modbus TCP server listens on; `0.0.0.0` means every network
+    /// interface of this computer.
+    pub modbus_bind: SocketAddr,
 }
 
 fn serialize_display<S: serde::Serializer>(
@@ -56,6 +63,8 @@ fn serialize_display<S: serde::Serializer>(
 pub const CAN_INTERFACE_ENV: &str = "CAN2MODBUS_CAN_INTERFACE";
 /// Environment variable with the SLCAN bitrate, like `--can-bitrate`.
 pub const CAN_BITRATE_ENV: &str = "CAN2MODBUS_CAN_BITRATE";
+/// Environment variable with the Modbus server address, like `--modbus-bind`.
+pub const MODBUS_BIND_ENV: &str = "CAN2MODBUS_MODBUS_BIND";
 
 impl Default for BridgeConfig {
     fn default() -> Self {
@@ -64,19 +73,21 @@ impl Default for BridgeConfig {
                 .parse()
                 .expect("valid default interface"),
             can_bitrate: None,
-            modbus_bind: "0.0.0.0:502".into(),
+            modbus_bind: modbus::DEFAULT_BIND,
         }
     }
 }
 
 impl BridgeConfig {
     /// Defaults, overridden by the environment ([`CAN_INTERFACE_ENV`],
-    /// [`CAN_BITRATE_ENV`]) and then by `--can-interface <IF>` and
-    /// `--can-bitrate <BPS>` in `args`. Other arguments are ignored. For the
-    /// desktop app; the CLI parses its options with clap.
+    /// [`CAN_BITRATE_ENV`], [`MODBUS_BIND_ENV`]) and then by
+    /// `--can-interface <IF>`, `--can-bitrate <BPS>` and `--modbus-bind <ADDR>`
+    /// in `args`. Other arguments are ignored. For the desktop app; the CLI
+    /// parses its options with clap.
     pub fn from_args_and_env(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
         let mut interface = std::env::var(CAN_INTERFACE_ENV).ok();
         let mut bitrate = std::env::var(CAN_BITRATE_ENV).ok();
+        let mut modbus_bind = std::env::var(MODBUS_BIND_ENV).ok();
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             let (name, inline) = match arg.split_once('=') {
@@ -86,6 +97,7 @@ impl BridgeConfig {
             match name.as_str() {
                 "--can-interface" => interface = inline.or_else(|| args.next()),
                 "--can-bitrate" => bitrate = inline.or_else(|| args.next()),
+                "--modbus-bind" => modbus_bind = inline.or_else(|| args.next()),
                 _ => {}
             }
         }
@@ -100,6 +112,11 @@ impl BridgeConfig {
                 .map_err(|_| format!("invalid CAN bitrate `{bitrate}`"))?;
             can::slcan::bitrate_command(bitrate).map_err(|e| e.to_string())?;
             config.can_bitrate = Some(bitrate);
+        }
+        if let Some(bind) = modbus_bind {
+            config.modbus_bind = bind.parse().map_err(|_| {
+                format!("invalid Modbus address `{bind}` (expected e.g. 0.0.0.0:502)")
+            })?;
         }
         Ok(config)
     }
@@ -123,6 +140,10 @@ pub struct Status {
     /// Why the CAN interface could not be opened or failed, while it is down.
     pub can_error: Option<String>,
     pub can_frames_rx: u64,
+    /// Address the Modbus server is listening on, while it is.
+    pub modbus_address: Option<SocketAddr>,
+    /// Why the Modbus server could not start, if it didn't.
+    pub modbus_error: Option<String>,
     pub modbus_requests: u64,
     pub errors: u64,
     pub config: BridgeConfig,
@@ -134,7 +155,8 @@ struct Counters {
     can_connected: AtomicBool,
     can_error: Mutex<Option<String>>,
     can_frames_rx: AtomicU64,
-    modbus_requests: AtomicU64,
+    /// Shared with the Modbus server, which counts the requests it answers.
+    modbus_requests: Arc<AtomicU64>,
     errors: AtomicU64,
 }
 
@@ -144,6 +166,9 @@ pub struct Bridge {
     counters: Arc<Counters>,
     started_at: Mutex<Option<Instant>>,
     worker: Mutex<Option<JoinHandle<()>>>,
+    registers: Arc<Registers>,
+    modbus: Mutex<Option<ModbusServer>>,
+    modbus_error: Mutex<Option<String>>,
 }
 
 impl Bridge {
@@ -153,7 +178,31 @@ impl Bridge {
             counters: Arc::default(),
             started_at: Mutex::new(None),
             worker: Mutex::new(None),
+            registers: Arc::default(),
+            modbus: Mutex::new(None),
+            modbus_error: Mutex::new(None),
         }
+    }
+
+    /// Address the Modbus server is listening on, while it is.
+    pub fn modbus_address(&self) -> Option<SocketAddr> {
+        self.modbus
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(ModbusServer::local_addr)
+    }
+
+    /// Puts a sent heartbeat's sequence number into input registers 0–1
+    /// ([`modbus::SEQUENCE_REGISTER`]); call it from the heartbeat observer.
+    pub fn record_heartbeat(&self, heartbeat: &heartbeat::SentHeartbeat) {
+        self.registers
+            .set_input_u32(modbus::SEQUENCE_REGISTER, heartbeat.sequence_number);
+    }
+
+    /// The registers served to Modbus clients.
+    pub fn registers(&self) -> &Arc<Registers> {
+        &self.registers
     }
 
     pub fn config(&self) -> &BridgeConfig {
@@ -164,7 +213,9 @@ impl Bridge {
         self.counters.running.load(Ordering::SeqCst)
     }
 
-    /// Start the worker thread. Does nothing if already running.
+    /// Start the Modbus server and the worker thread. Does nothing if already
+    /// running. If the Modbus server can't listen (see
+    /// [`Status::modbus_error`]), the bridge runs without it.
     pub fn start(&self) {
         let mut worker = self.worker.lock().unwrap();
         if worker.is_some() {
@@ -172,14 +223,45 @@ impl Bridge {
         }
         self.counters.running.store(true, Ordering::SeqCst);
         *self.started_at.lock().unwrap() = Some(Instant::now());
-        let counters = Arc::clone(&self.counters);
-        let config = self.config.clone();
         crate::notice!(
             "bridge started: CAN {} -> Modbus {}",
-            config.can_interface,
-            config.modbus_bind
+            self.config.can_interface,
+            self.config.modbus_bind
         );
+        self.start_modbus();
+        let counters = Arc::clone(&self.counters);
+        let config = self.config.clone();
         *worker = Some(thread::spawn(move || run_worker(&config, &counters)));
+    }
+
+    fn start_modbus(&self) {
+        let bind = self.config.modbus_bind;
+        let result = ModbusServer::start(
+            bind,
+            Arc::clone(&self.registers),
+            Arc::clone(&self.counters.modbus_requests),
+        );
+        let (server, error) = match result {
+            Ok(server) => {
+                crate::notice!(
+                    "Modbus TCP server listening on {}{}",
+                    server.local_addr(),
+                    if bind.ip().is_unspecified() {
+                        " (all network interfaces)"
+                    } else {
+                        ""
+                    }
+                );
+                (Some(server), None)
+            }
+            Err(e) => {
+                crate::error!("Modbus server not started: {e}");
+                self.counters.errors.fetch_add(1, Ordering::Relaxed);
+                (None, Some(e.to_string()))
+            }
+        };
+        *self.modbus.lock().unwrap() = server;
+        *self.modbus_error.lock().unwrap() = error;
     }
 
     /// Stop the worker thread and wait for it to exit. Does nothing if stopped.
@@ -191,6 +273,8 @@ impl Bridge {
                 self.counters.errors.fetch_add(1, Ordering::Relaxed);
                 crate::error!("bridge worker panicked");
             }
+            // Closes the listener and all client connections.
+            *self.modbus.lock().unwrap() = None;
             *self.started_at.lock().unwrap() = None;
             crate::notice!("bridge stopped");
         }
@@ -213,6 +297,8 @@ impl Bridge {
             can_connected: self.counters.can_connected.load(Ordering::Relaxed),
             can_error: self.counters.can_error.lock().unwrap().clone(),
             can_frames_rx: self.counters.can_frames_rx.load(Ordering::Relaxed),
+            modbus_address: self.modbus_address(),
+            modbus_error: self.modbus_error.lock().unwrap().clone(),
             modbus_requests: self.counters.modbus_requests.load(Ordering::Relaxed),
             errors: self.counters.errors.load(Ordering::Relaxed),
             config: self.config.clone(),
@@ -236,7 +322,7 @@ const REOPEN_DELAY: Duration = Duration::from_secs(1);
 /// Keeps the CAN interface open: if opening fails or the connection breaks
 /// (e.g. a USB adapter is unplugged), it retries every [`REOPEN_DELAY`].
 ///
-/// TODO: map received frames to Modbus registers and serve them (TODO.md).
+/// TODO: map received frames to Modbus registers (TODO.md).
 fn run_worker(config: &BridgeConfig, counters: &Counters) {
     let interface = &config.can_interface;
     let mut bus: Option<Box<dyn CanBus>> = None;
@@ -295,11 +381,19 @@ fn run_worker(config: &BridgeConfig, counters: &Counters) {
 mod tests {
     use super::*;
 
+    /// Modbus on a free loopback port, so tests don't need port 502.
+    fn test_config() -> BridgeConfig {
+        BridgeConfig {
+            modbus_bind: "127.0.0.1:0".parse().unwrap(),
+            ..BridgeConfig::default()
+        }
+    }
+
     #[test]
     fn start_and_stop() {
         let bridge = Bridge::new(BridgeConfig {
             can_interface: CanInterface::Simulated,
-            ..BridgeConfig::default()
+            ..test_config()
         });
         assert_eq!(bridge.status().state, BridgeState::Stopped);
 
@@ -307,6 +401,9 @@ mod tests {
         bridge.start(); // idempotent
         assert_eq!(bridge.status().state, BridgeState::Running);
         thread::sleep(Duration::from_millis(250));
+        let running = bridge.status();
+        assert!(running.modbus_address.is_some_and(|a| a.port() != 0));
+        assert_eq!(running.modbus_error, None);
         bridge.stop();
 
         let status = bridge.status();
@@ -314,13 +411,30 @@ mod tests {
         assert!(status.can_frames_rx > 0);
         assert!(!status.can_connected);
         assert_eq!(status.can_error, None);
+        assert_eq!(status.modbus_address, None);
+    }
+
+    #[test]
+    fn heartbeat_sequence_in_input_registers() {
+        let bridge = Bridge::new(test_config());
+        bridge.record_heartbeat(&heartbeat::SentHeartbeat {
+            sent_at: std::time::SystemTime::now(),
+            sequence_number: 0x0001_0002,
+            payload: Vec::new(),
+            error: None,
+        });
+        let registers = bridge.registers();
+        assert_eq!(
+            registers.read_input(modbus::SEQUENCE_REGISTER, 2),
+            Ok(vec![1, 2])
+        );
     }
 
     #[test]
     fn reports_open_failure() {
         let bridge = Bridge::new(BridgeConfig {
             can_interface: CanInterface::Slcan(Some("/no/such/port".into())),
-            ..BridgeConfig::default()
+            ..test_config()
         });
         bridge.start();
         thread::sleep(Duration::from_millis(250));

@@ -27,6 +27,9 @@ embedded-can = "0.4"
 # SLCAN adapters such as the CANable (src/can/slcan.rs). Without libudev so it
 # builds without system libraries; Linux port detection then reads /sys.
 serialport = { version = "4", default-features = false }
+# Modbus TCP server (src/modbus.rs), run on its own tokio runtime thread.
+tokio-modbus = { version = "0.17", default-features = false, features = ["tcp-server"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "macros"] }
 
 # Linux SocketCAN (src/can/socketcan.rs).
 [target.'cfg(target_os = "linux")'.dependencies]

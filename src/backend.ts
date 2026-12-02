@@ -53,12 +53,15 @@ function createMockBackend(): Backend {
       canConnected: startedAt !== null,
       canError: null,
       canFramesRx,
+      // The real address comes from the service's heartbeat (see main.ts).
+      modbusAddress: null,
+      modbusError: null,
       modbusRequests,
       errors: 0,
       config: {
         canInterface: "can0 (mock)",
         canBitrate: null,
-        modbusBind: "0.0.0.0:502 (mock)",
+        modbusBind: "unknown (mock)",
       },
     };
   };

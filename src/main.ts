@@ -5,7 +5,36 @@ import { configureLogging, createLogger, logUncaughtErrors } from "./log";
 import type { Status } from "./types";
 
 const POLL_MS = 500;
+/** A heartbeat older than this no longer tells where the Modbus server is. */
+const HEARTBEAT_STALE_MS = 3000;
 const log = createLogger("main");
+
+/** Where the Modbus server is, as far as the UI knows. */
+interface ModbusInfo {
+  /** Listening address, e.g. `0.0.0.0:1502`; `null` if not listening or unknown. */
+  address: string | null;
+  error: string | null;
+  /** Shown instead of "stopped" when the state is unknown. */
+  unknown: string | null;
+}
+
+/**
+ * In browser dev mode the status comes from the mock backend, which can't
+ * know the real service's Modbus address, so it is taken from the service's
+ * latest heartbeat (`modbus_addr`, empty while the server isn't running).
+ */
+let modbusFromHeartbeat = false;
+let lastHeartbeat: { modbusAddr: string; receivedAtMs: number } | null = null;
+
+function modbusInfo(status: Status): ModbusInfo {
+  if (!modbusFromHeartbeat) {
+    return { address: status.modbusAddress, error: status.modbusError, unknown: null };
+  }
+  if (lastHeartbeat === null || Date.now() - lastHeartbeat.receivedAtMs > HEARTBEAT_STALE_MS) {
+    return { address: null, error: null, unknown: "unknown: no heartbeat from the service" };
+  }
+  return { address: lastHeartbeat.modbusAddr || null, error: null, unknown: null };
+}
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -29,6 +58,39 @@ function canLinkText(status: Status): string {
   return "down";
 }
 
+/** Splits `host:port` / `[v6]:port`. */
+function splitAddress(address: string): { host: string; port: string } {
+  const colon = address.lastIndexOf(":");
+  return { host: address.slice(0, colon).replace(/^\[|\]$/g, ""), port: address.slice(colon + 1) };
+}
+
+function modbusStateText(modbus: ModbusInfo): string {
+  if (modbus.address !== null) {
+    const { host } = splitAddress(modbus.address);
+    const everywhere = host === "0.0.0.0" || host === "::";
+    return everywhere ? "listening on all network interfaces" : "listening";
+  }
+  if (modbus.error !== null) {
+    return `not running: ${modbus.error}`;
+  }
+  return modbus.unknown ?? "stopped";
+}
+
+/** Tells the user where a Modbus client should connect. */
+function modbusHintText(modbus: ModbusInfo): string {
+  if (modbus.address === null) {
+    return "";
+  }
+  const { host, port } = splitAddress(modbus.address);
+  const target =
+    host === "0.0.0.0" || host === "::" ? "this computer's IP address" : host;
+  return (
+    `Connect a Modbus TCP client to ${target}, port ${port}. ` +
+    "Input registers 0–1 (30001–30002, function 04) hold the heartbeat sequence number " +
+    "(32-bit, high word first)."
+  );
+}
+
 function render(status: Status): void {
   const running = status.state === "running";
   const badge = $("state");
@@ -40,7 +102,13 @@ function render(status: Status): void {
   $("errors").textContent = status.errors.toLocaleString();
   $("can-if").textContent = status.config.canInterface;
   $("can-link").textContent = canLinkText(status);
-  $("modbus-bind").textContent = status.config.modbusBind;
+  const modbus = modbusInfo(status);
+  $("modbus-bind").textContent =
+    modbus.address ?? (modbusFromHeartbeat ? "—" : status.config.modbusBind);
+  $("modbus-state").textContent = modbusStateText(modbus);
+  const hint = $("modbus-hint");
+  hint.textContent = modbusHintText(modbus);
+  hint.hidden = hint.textContent === "";
   $<HTMLButtonElement>("start").disabled = running;
   $<HTMLButtonElement>("stop").disabled = !running;
 }
@@ -103,7 +171,10 @@ async function main(): Promise<void> {
   await poll();
   setInterval(poll, POLL_MS);
 
-  await startHeartbeatView(backend);
+  modbusFromHeartbeat = backend.kind === "mock";
+  await startHeartbeatView(backend, (heartbeat, receivedAtMs) => {
+    lastHeartbeat = { modbusAddr: heartbeat.modbusAddr, receivedAtMs };
+  });
 }
 
 main().catch(showError);

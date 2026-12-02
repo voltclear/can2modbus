@@ -9,6 +9,7 @@ export interface BridgeConfig {
   canInterface: string;
   /** SLCAN bitrate in bit/s; `null` for the default (500000). */
   canBitrate: number | null;
+  /** Modbus server address, e.g. `0.0.0.0:502` (0.0.0.0 = all network interfaces). */
   modbusBind: string;
 }
 
@@ -20,6 +21,10 @@ export interface Status {
   /** Why the CAN interface is down, if it is. */
   canError: string | null;
   canFramesRx: number;
+  /** Address the Modbus server is listening on, while it is. */
+  modbusAddress: string | null;
+  /** Why the Modbus server could not start, if it didn't. */
+  modbusError: string | null;
   modbusRequests: number;
   errors: number;
   config: BridgeConfig;

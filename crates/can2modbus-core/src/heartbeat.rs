@@ -1,7 +1,8 @@
 //! Heartbeat over IPv6 multicast.
 //!
 //! [`HeartbeatSender`] sends a protobuf [`Heartbeat`] (defined in
-//! `proto/heartbeat.proto`) once per second to [`MULTICAST_GROUP`]:[`DEFAULT_PORT`].
+//! `proto/heartbeat.proto`) once per second to [`MULTICAST_GROUP`]:[`DEFAULT_PORT`],
+//! including the current Modbus server address, so clients know where to connect.
 //! Every packet is also handed to an optional observer, which the service uses
 //! to push it to the UI over WebSocket (see [`crate::ws`]).
 //! [`HeartbeatReceiver`] joins the group and returns the raw datagrams; it is
@@ -66,6 +67,8 @@ struct SenderStats {
 #[derive(Debug, Clone)]
 pub struct SentHeartbeat {
     pub sent_at: SystemTime,
+    /// The packet's `sequence_number`.
+    pub sequence_number: u32,
     /// Protobuf-encoded [`Heartbeat`].
     pub payload: Vec<u8>,
     /// Why the multicast send failed, if it did.
@@ -94,15 +97,20 @@ pub struct HeartbeatSender {
 
 impl HeartbeatSender {
     /// Opens the socket (so configuration errors are returned here) and starts
-    /// sending. The first heartbeat goes out immediately with sequence number 0.
+    /// sending, without a Modbus address. The first heartbeat goes out
+    /// immediately with sequence number 0.
     pub fn start(config: HeartbeatConfig) -> io::Result<Self> {
-        Self::start_with_observer(config, |_| {})
+        Self::start_with(config, || None, |_| {})
     }
 
-    /// Like [`start`](Self::start), and calls `observer` on the sender thread
-    /// right after each multicast send, whether it succeeded or not.
-    pub fn start_with_observer(
+    /// Like [`start`](Self::start), and:
+    /// - calls `modbus_addr` before each packet for its `modbus_addr` field
+    ///   (e.g. `move || bridge.modbus_address()`; `None` = not running);
+    /// - calls `observer` on the sender thread right after each multicast send,
+    ///   whether it succeeded or not.
+    pub fn start_with(
         config: HeartbeatConfig,
+        modbus_addr: impl Fn() -> Option<SocketAddr> + Send + 'static,
         mut observer: impl FnMut(&SentHeartbeat) + Send + 'static,
     ) -> io::Result<Self> {
         let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
@@ -136,6 +144,7 @@ impl HeartbeatSender {
                         service_name: config.service_name.clone(),
                         serial_number: config.serial_number,
                         sequence_number,
+                        modbus_addr: modbus_addr().map(|a| a.to_string()).unwrap_or_default(),
                     }
                     .encode_to_vec();
                     let sent_at = SystemTime::now();
@@ -166,6 +175,7 @@ impl HeartbeatSender {
                     };
                     observer(&SentHeartbeat {
                         sent_at,
+                        sequence_number,
                         payload: packet,
                         error,
                     });
@@ -291,6 +301,7 @@ mod tests {
             service_name: DEFAULT_SERVICE_NAME.into(),
             serial_number: 42,
             sequence_number: u32::MAX,
+            modbus_addr: "0.0.0.0:1502".into(),
         };
         assert_eq!(
             Heartbeat::decode(hb.encode_to_vec().as_slice()).unwrap(),

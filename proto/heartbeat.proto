@@ -17,4 +17,9 @@ message Heartbeat {
   uint32 serial_number = 2;
   // Incremented by one for every packet sent (wraps at 2^32).
   uint32 sequence_number = 3;
+  // Address the Modbus TCP server listens on, e.g. "0.0.0.0:1502" or
+  // "[::]:502"; empty while it isn't running. An unspecified IP (0.0.0.0, ::)
+  // means every network interface: connect to the heartbeat's source IP on
+  // this port.
+  string modbus_addr = 4;
 }

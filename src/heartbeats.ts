@@ -1,5 +1,5 @@
 import { fromBinary } from "@bufbuild/protobuf";
-import { HeartbeatSchema } from "./gen/heartbeat_pb";
+import { type Heartbeat, HeartbeatSchema } from "./gen/heartbeat_pb";
 import { createLogger } from "./log";
 import type { Backend, WsMessage } from "./types";
 
@@ -26,21 +26,35 @@ function cell(text: string, className?: string): HTMLTableCellElement {
   return td;
 }
 
-function row(msg: HeartbeatMessage, receivedAtMs: number): HTMLTableRowElement {
+/** Called with every heartbeat that could be decoded. */
+export type HeartbeatListener = (heartbeat: Heartbeat, receivedAtMs: number) => void;
+
+function decode(msg: HeartbeatMessage): Heartbeat | Error {
+  try {
+    return fromBinary(HeartbeatSchema, new Uint8Array(msg.payload));
+  } catch (err) {
+    return err instanceof Error ? err : new Error(String(err));
+  }
+}
+
+function row(
+  msg: HeartbeatMessage,
+  hb: Heartbeat | Error,
+  receivedAtMs: number,
+): HTMLTableRowElement {
   const tr = document.createElement("tr");
   tr.append(cell(formatTime(receivedAtMs)));
-  try {
-    const hb = fromBinary(HeartbeatSchema, new Uint8Array(msg.payload));
+  if (hb instanceof Error) {
+    const td = cell(`Undecodable packet (${msg.payload.length} bytes): ${hb.message}`, "error");
+    td.colSpan = 4;
+    tr.append(td);
+  } else {
     tr.append(
       cell(hb.serviceName),
       cell(String(hb.serialNumber), "num"),
       cell(String(hb.sequenceNumber), "num"),
+      cell(hb.modbusAddr || "not running", "mono"),
     );
-  } catch (err) {
-    log.warning(`undecodable heartbeat (${msg.payload.length} bytes):`, err);
-    const td = cell(`Undecodable packet (${msg.payload.length} bytes): ${err}`, "error");
-    td.colSpan = 3;
-    tr.append(td);
   }
   if (msg.multicastError) {
     log.debug("heartbeat with multicast error:", msg.multicastError);
@@ -55,7 +69,10 @@ function row(msg: HeartbeatMessage, receivedAtMs: number): HTMLTableRowElement {
  * newest first, with the time the UI received them. Reconnects automatically,
  * e.g. when the service is started after the page.
  */
-export async function startHeartbeatView(backend: Backend): Promise<void> {
+export async function startHeartbeatView(
+  backend: Backend,
+  onHeartbeat?: HeartbeatListener,
+): Promise<void> {
   const info = await backend.heartbeatInfo();
   const group = document.getElementById("hb-group")!;
   const connection = document.getElementById("hb-connection")!;
@@ -108,8 +125,14 @@ export async function startHeartbeatView(backend: Backend): Promise<void> {
         group.textContent = `[${msg.group}]:${msg.port}`;
       } else if (msg.type === "heartbeat") {
         log.debug(`heartbeat received (${msg.payload.length} bytes)`);
+        const hb = decode(msg);
+        if (hb instanceof Error) {
+          log.warning(`undecodable heartbeat (${msg.payload.length} bytes):`, hb);
+        } else if (onHeartbeat) {
+          onHeartbeat(hb, receivedAtMs);
+        }
         empty.hidden = true;
-        body.prepend(row(msg, receivedAtMs));
+        body.prepend(row(msg, hb, receivedAtMs));
         while (body.rows.length > MAX_ROWS) {
           body.deleteRow(-1);
         }
