@@ -7,6 +7,9 @@
 //! exercised end to end. Replace the body of [`run_worker`] with real CAN
 //! reception and Modbus serving.
 
+/// CAN messages generated from `dbc/*.dbc` by `build.rs`, one module per file
+/// (e.g. `can_messages::example`).
+pub mod can_messages;
 pub mod heartbeat;
 pub mod logging;
 pub mod ws;
@@ -166,7 +169,7 @@ fn run_worker(_config: &BridgeConfig, counters: &Counters) {
         thread::sleep(Duration::from_millis(50));
         tick += 1;
         counters.can_frames_rx.fetch_add(1, Ordering::Relaxed);
-        if tick % 4 == 0 {
+        if tick.is_multiple_of(4) {
             counters.modbus_requests.fetch_add(1, Ordering::Relaxed);
         }
     }

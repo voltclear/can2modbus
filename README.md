@@ -15,12 +15,12 @@ A CAN to Modbus bridge written in Rust. It ships two ways:
 ```
 Cargo.toml                 Rust workspace (version + repository URL live here)
 proto/heartbeat.proto      Heartbeat packet definition (Rust + TS are generated from it)
-buf.gen.yaml               TypeScript code generation config (-> src/gen/, not committed)
+buf.gen.yaml               TypeScript code generation config (-> src/gen/)
+dbc/*.dbc                  CAN databases (Rust is generated from them)
 crates/can2modbus-core/    Bridge, heartbeat and logging, shared by the CLI and the app
 crates/can2modbus-cli/     `can2modbus` binary
 src-tauri/                 Tauri app (Rust side: commands exposing the bridge)
 src/, index.html           TypeScript frontend (Vite)
-.github/workflows/         CI and release builds for all three OSes
 ```
 
 ## Prerequisites
@@ -123,6 +123,58 @@ Code is generated from the `.proto` automatically; you never edit generated file
 - **TypeScript:** `npm run dev`, `npm run build` and the Tauri commands run
   `npm run proto:gen` (buf + protobuf-es) into `src/gen/`. After editing the
   `.proto` while `npm run dev` is running, restart it or run `npm run proto:gen`.
+
+## CAN messages from DBC files
+
+Every `.dbc` file in [dbc/](dbc/) is turned into a Rust module at build time by
+`crates/can2modbus-core/build.rs`, using [dbc-codegen](https://github.com/oxibus/dbc-codegen):
+
+```
+crates/can2modbus-core/src/can_messages/
+  mod.rs               re-exports the generated modules
+  generated/           never edit:
+    mod.rs
+    <name>.rs            one module per DBC, regenerated when dbc/ changes
+    <name>_tests.rs      generated round-trip tests for every message in it
+  test/                hand-written tests, run by `cargo test`
+    mod.rs, dbc_example.rs
+```
+
+[dbc/example.dbc](dbc/example.dbc) is an example (a BMS/charger pair) that
+becomes `can2modbus_core::can_messages::example`:
+
+```rust
+use can2modbus_core::can_messages::example::*;
+use embedded_can::Frame;
+
+// Build a message to send: physical values in, range-checked against the DBC.
+let tx = BmsStatus::new(400.0, -12.5, 80.0, BmsStatusState::Charging, -10)?;
+let (id, bytes) = (tx.id(), tx.data());
+
+// Decode a received frame by CAN ID + payload.
+match Messages::from_can_message(id, bytes)? {
+    Messages::BmsStatus(m) => println!("{} V, {} A", m.pack_voltage(), m.pack_current()),
+    other => println!("{other:?}"),
+}
+```
+
+Per message you get a struct with getters/setters per signal (scaled values and
+`*_raw_val` variants), `MESSAGE_ID`, `MESSAGE_SIZE`, `MESSAGE_CYCLE_TIME_MS`
+(from `GenMsgCycleTime`), enums for value tables (`VAL_`), multiplexed signal
+groups, and the `embedded_can::Frame` trait. Module names are the file name in
+snake_case, e.g. `dbc/BmsV2.dbc` -> `can_messages::bms_v2`.
+Every DBC file is tested automatically: `build.rs` generates `<name>_tests.rs`
+with one test per message, which checks that the raw bytes round-trip, that
+`Messages::from_can_message` decodes the message's CAN ID to the right type,
+that every signal can be read, and that wrong-size payloads are rejected. To
+add, change or remove DBC files, just edit `dbc/` and run:
+
+```bash
+cargo test -p can2modbus-core
+```
+
+Tests for specific signal values are hand-written in `test/` (declare each file
+in `test/mod.rs`); `test/dbc_example.rs` covers `dbc/example.dbc`.
 
 ## Logging
 

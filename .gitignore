@@ -5,3 +5,5 @@ src-tauri/gen/schemas
 *.log
 .DS_Store
 /src/gen/
+# Generated from dbc/*.dbc by build.rs
+/crates/can2modbus-core/src/can_messages/generated/

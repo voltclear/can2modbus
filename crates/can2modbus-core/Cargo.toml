@@ -20,7 +20,14 @@ log = "0.4"
 dirs = "7"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
+# Needed by the code generated from dbc/*.dbc (src/can_messages/).
+bitvec = { version = "1", default-features = false }
+embedded-can = "0.4"
+
 [build-dependencies]
+# Generates Rust code from dbc/*.dbc (see build.rs).
+dbc-codegen = "0.4"
 prost-build = "0.14"
 # Ships protoc binaries for Linux/macOS/Windows, so no system install is needed.
 protoc-bin-vendored = "3"
+
