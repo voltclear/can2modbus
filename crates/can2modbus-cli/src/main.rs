@@ -48,11 +48,12 @@ struct Args {
 
     /// Address of the Modbus TCP server: 127.0.0.1 = this computer only,
     /// 0.0.0.0 = all network interfaces. On Linux, ports below 1024 (such as
-    /// the default 512) need root or CAP_NET_BIND_SERVICE
+    /// the default 502) need root or CAP_NET_BIND_SERVICE
     #[arg(long, value_name = "ADDR", env = MODBUS_BIND_ENV, default_value_t = modbus::DEFAULT_BIND)]
     modbus_bind: SocketAddr,
 
-    /// Status print interval in milliseconds
+    /// How often to check the status, in milliseconds. It is logged (notice)
+    /// when it changes; with --json it is printed every time
     #[arg(long, default_value_t = 1000)]
     interval_ms: u64,
 
@@ -147,26 +148,46 @@ fn list_can_ports() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn print_status(status: &Status, json: bool) {
+/// The parts of the status worth logging when they change: not the uptime
+/// or the frame and request counters, which change all the time.
+fn status_key(status: &Status) -> String {
+    format!(
+        "{:?} {} {:?} {:?} {:?} {}",
+        status.state,
+        status.can_connected,
+        status.can_error,
+        status.modbus_address,
+        status.modbus_error,
+        status.errors
+    )
+}
+
+/// Prints the status as a JSON line (--json), or logs it as a notice if it
+/// changed since `last`.
+fn report_status(status: &Status, json: bool, last: &mut Option<String>) {
     if json {
         println!(
             "{}",
             serde_json::to_string(status).expect("status serializes")
         );
-    } else {
-        println!(
-            "[{:?}] uptime={}s can={} can_rx={} modbus={} modbus_req={} errors={}",
-            status.state,
-            status.uptime_secs,
-            if status.can_connected { "up" } else { "down" },
-            status.can_frames_rx,
-            status
-                .modbus_address
-                .map_or("down".to_string(), |a| a.to_string()),
-            status.modbus_requests,
-            status.errors
-        );
+        return;
     }
+    let key = status_key(status);
+    if last.as_ref() == Some(&key) {
+        return;
+    }
+    *last = Some(key);
+    notice!(
+        "[{:?}] can={} can_rx={} modbus={} modbus_req={} errors={}",
+        status.state,
+        if status.can_connected { "up" } else { "down" },
+        status.can_frames_rx,
+        status
+            .modbus_address
+            .map_or("down".to_string(), |a| a.to_string()),
+        status.modbus_requests,
+        status.errors
+    );
 }
 
 /// UTC time of day, `HH:MM:SS.mmmZ`.
@@ -310,6 +331,7 @@ fn run(args: &Args, stop: &Receiver<()>, deadline: Option<Instant>) -> ExitCode 
 
     notice!("running (Ctrl+C to stop)");
     let interval = Duration::from_millis(args.interval_ms.max(10));
+    let mut last_status = None;
 
     loop {
         // Wakes early on Ctrl+C, and never sleeps past the deadline.
@@ -320,7 +342,7 @@ fn run(args: &Args, stop: &Receiver<()>, deadline: Option<Instant>) -> ExitCode 
             notice!("Ctrl+C received, shutting down (Ctrl+C again to exit at once)");
             break;
         }
-        print_status(&bridge.status(), args.json);
+        report_status(&bridge.status(), args.json, &mut last_status);
         if deadline.is_some_and(|d| Instant::now() >= d) {
             info!("--duration-secs reached, shutting down");
             break;
@@ -328,7 +350,7 @@ fn run(args: &Args, stop: &Receiver<()>, deadline: Option<Instant>) -> ExitCode 
     }
 
     bridge.stop();
-    print_status(&bridge.status(), args.json);
+    report_status(&bridge.status(), args.json, &mut last_status);
     notice!(
         "exiting; {} heartbeat(s) sent, {} failed",
         heartbeat.sent(),

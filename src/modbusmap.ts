@@ -29,17 +29,18 @@ interface TableInfo {
   writable: boolean;
 }
 
+/** In the order shown on the page. */
 const TABLES: TableInfo[] = [
   {
-    table: "INPUT_REGISTER",
-    title: "Input registers",
-    prefix: 3,
-    functions: "read with function 04",
-    writable: false,
+    table: "COIL",
+    title: "Coil status",
+    prefix: 0,
+    functions: "read with 01, write with 05 / 15",
+    writable: true,
   },
   {
     table: "INPUT_STATUS",
-    title: "Input statuses",
+    title: "Input status",
     prefix: 1,
     functions: "read with function 02",
     writable: false,
@@ -52,11 +53,11 @@ const TABLES: TableInfo[] = [
     writable: true,
   },
   {
-    table: "COIL",
-    title: "Coils",
-    prefix: 0,
-    functions: "read with 01, write with 05 / 15",
-    writable: true,
+    table: "INPUT_REGISTER",
+    title: "Input registers",
+    prefix: 3,
+    functions: "read with function 04",
+    writable: false,
   },
 ];
 
@@ -145,6 +146,8 @@ function signalDetails(info: TableInfo, point: MapPoint, client: string): string
     const mux = point.multiplexed === null ? "" : `, group ${point.multiplexed}`;
     lines.push(`CAN: ${point.message} ${canIdText(point)}${mux}`);
   }
+  const encoding = encodingText(point);
+  lines.push(`Encoding: ${encoding.type} (${encoding.meaning})`);
   if (point.cycleTimeMs > 0) {
     lines.push(`DBC rate: ${rateText(1000 / point.cycleTimeMs)} (every ${point.cycleTimeMs} ms)`);
   }
@@ -277,7 +280,6 @@ export class ModbusMapView {
     for (const [text, cls] of [
       ["Address", ""],
       ["Signal", ""],
-      ["Encoding", ""],
       ["Rate", "num"],
       ["Value", "num"],
       ["Unit", ""],
@@ -311,10 +313,6 @@ export class ModbusMapView {
     });
     signalCell.append(name);
 
-    const encoding = encodingText(point);
-    const encCell = el("td", "encoding mono", encoding.type);
-    encCell.title = encoding.meaning;
-
     // Fixed-width boxes, so the columns don't change width with the text.
     const rateCell = el("td", "rate num");
     const rateEl = el("div", "fixed rate-box");
@@ -324,7 +322,7 @@ export class ModbusMapView {
     valueCell.append(valueEl);
     const unitCell = el("td", "unit", point.unit);
 
-    tr.append(addrCell, signalCell, encCell, rateCell, valueCell, unitCell);
+    tr.append(addrCell, signalCell, rateCell, valueCell, unitCell);
     if (index >= 0) {
       tr.classList.add("stale");
       this.rows[index] = { point, rxRate: new RateMeter(), rateEl, valueEl };

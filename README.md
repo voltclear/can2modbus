@@ -114,13 +114,12 @@ environment variables, e.g. `CAN2MODBUS_CAN_INTERFACE=sim npm run app:dev`.
 
 ## Modbus server
 
-By default the bridge serves Modbus TCP on **`127.0.0.1:512`**, so only clients
-on the same computer can connect (to `127.0.0.1`, port 512). To accept clients
-from the network, listen on all interfaces, e.g. `--modbus-bind 0.0.0.0:512`
-(or the standard Modbus port, `0.0.0.0:502`); clients then connect to the
-computer's IP address.
+By default the bridge serves Modbus TCP on **`127.0.0.1:502`** (the standard
+Modbus port), so only clients on the same computer can connect (to `127.0.0.1`,
+port 502). To accept clients from the network, listen on all interfaces with
+`--modbus-bind 0.0.0.0:502`; clients then connect to the computer's IP address.
 
-**Ports below 1024 on Linux**, including the default 512 and the standard 502,
+**Ports below 1024 on Linux**, including the default 502,
 are privileged: as a normal user, starting the server fails with "Permission
 denied". The bridge keeps running and reports the
 error. Either run as root (typical for the embedded target), allow the binary
@@ -191,10 +190,11 @@ The generated code (`crates/can2modbus-core/src/modbus_map/generated/`, not
 committed) reads and writes the signals with the dbc-codegen code, so it
 can't get out of step with the DBC file.
 
-The app's **Modbus map** tab documents the map: one table per Modbus table,
-headed with its direction of data flow (CAN → Modbus for read-only, CAN ⇄ Modbus
-for read/write), and every register with its signal (click it for the
-description and CAN details), encoding, measured update rate, value and unit.
+The app's **Modbus map** tab documents the map: one table per Modbus table
+(coil status, input status, holding registers, input registers), headed with
+its direction of data flow (CAN → Modbus for read-only, CAN ⇄ Modbus for
+read/write), and every register with its signal (click it for the description,
+encoding and CAN details), measured update rate, value and unit.
 With `--can-interface sim`, the mapped messages are simulated at their cycle time,
 so this works without hardware.
 

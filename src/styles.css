@@ -169,7 +169,6 @@ h3 { margin: 0; font-size: 1rem; }
 .flow.ro { color: var(--accent); }
 .flow.rw { color: var(--ok); }
 
-table.map td { vertical-align: top; }
 table.map tbody tr:first-child td { font-weight: normal; }
 table.map td.signal { width: 100%; }
 .signal-name { cursor: pointer; border-bottom: 1px dotted var(--muted); }
@@ -186,7 +185,11 @@ table.map td.signal { width: 100%; }
   border-radius: 8px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
 }
-table.map td.unit { font-weight: 700; }
+table.map td { vertical-align: middle; }
+table.map td.signal .signal-name { font-size: 0.95rem; }
+/* The values are what people come for: large and bold. */
+table.map td.value { font-size: 1.15rem; font-weight: 700; }
+table.map td.unit { font-size: 0.95rem; font-weight: 700; }
 /* Fixed widths: the columns don't move as the numbers change. */
 .fixed {
   overflow: hidden;

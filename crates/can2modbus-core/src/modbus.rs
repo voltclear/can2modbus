@@ -33,9 +33,9 @@ use tokio::sync::oneshot;
 use tokio_modbus::server::tcp::{accept_tcp_connection, Server};
 use tokio_modbus::{ExceptionCode, Request, Response};
 
-/// Default port. (The standard Modbus TCP port is 502.)
-pub const DEFAULT_PORT: u16 = 512;
-/// Default address: this computer only (loopback), port 512. Use `0.0.0.0` to
+/// Default port: the standard Modbus TCP port.
+pub const DEFAULT_PORT: u16 = 502;
+/// Default address: this computer only (loopback), port 502. Use `0.0.0.0` to
 /// accept clients from the network.
 pub const DEFAULT_BIND: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), DEFAULT_PORT);
