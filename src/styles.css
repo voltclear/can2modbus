@@ -186,10 +186,21 @@ table.map td.signal { width: 100%; }
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
 }
 table.map td { vertical-align: middle; }
-table.map td.signal .signal-name { font-size: 0.95rem; }
-/* The values are what people come for: large and bold. */
-table.map td.value { font-size: 1.15rem; font-weight: 700; }
-table.map td.unit { font-size: 0.95rem; font-weight: 700; }
+/* One size throughout; the UI font with even-width digits instead of a
+   monospace font, so numbers still line up. */
+table.map {
+  font-family: "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", -apple-system, Inter,
+    Roboto, "Helvetica Neue", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.875rem;
+}
+table.map .mono,
+table.map td.mono { font-family: inherit; font-size: inherit; }
+table.map td.signal .signal-name { font-weight: 500; }
+table.map td.addr { color: var(--muted); }
+/* The values are what people come for: bold, in the text colour. */
+table.map td.value { font-weight: 700; letter-spacing: 0.01em; }
+table.map td.unit { font-weight: 700; }
 /* Fixed widths: the columns don't move as the numbers change. */
 .fixed {
   overflow: hidden;
