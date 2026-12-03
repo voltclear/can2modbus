@@ -237,7 +237,7 @@ export class ModbusMapView {
         el(
           "p",
           "muted",
-          'No signals are mapped. Add a map file next to a DBC file (dbc/<name>.csv for dbc/<name>.dbc); see README.md, "Modbus map".',
+          'No signals are mapped: this build has no Modbus map. Choose one (dbc/<name>.csv) with scripts/build.sh or scripts/build.ps1; see BUILD.md.',
         ),
       );
       return;

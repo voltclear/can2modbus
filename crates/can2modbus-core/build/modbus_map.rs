@@ -194,8 +194,9 @@ pub struct Checked {
     pub warnings: Vec<String>,
 }
 
-/// Checks every `dbc/<name>.csv` against `dbc/<name>.dbc` and writes the
-/// generated code to `out_dir/mod.rs`.
+/// Checks the map file `dbc/<name>.csv` of each of `dbc_files` (build.rs
+/// passes the selected one) against its DBC file and writes the generated code
+/// to `out_dir/mod.rs`.
 pub fn generate(
     dbc_dir: &Path,
     dbc_files: &[DbcFile],
@@ -234,11 +235,7 @@ pub fn check(dbc_dir: &Path, dbc_files: &[DbcFile]) -> Result<Checked, Box<dyn E
         let is_csv = path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
-        if is_csv
-            && !dbc_files
-                .iter()
-                .any(|d| d.path.with_extension("") == path.with_extension(""))
-        {
+        if is_csv && !path.with_extension("dbc").exists() {
             report.error(
                 &display_name(&path),
                 1,

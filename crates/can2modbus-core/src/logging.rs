@@ -237,6 +237,8 @@ pub fn init(app_name: &str, config: &LogConfig) {
         ("Git commit", crate::GIT_COMMIT),
         ("Build date", crate::BUILD_DATE),
         ("Version", crate::VERSION),
+        ("Default CAN", crate::can::DEFAULT_INTERFACE),
+        ("Modbus map", crate::MODBUS_MAP_FILE),
         ("Log level", level),
         ("Log file", &log_file),
     ] {

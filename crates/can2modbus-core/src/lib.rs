@@ -40,6 +40,9 @@ pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 pub const GIT_COMMIT: &str = env!("CAN2MODBUS_GIT_COMMIT");
 /// UTC time of the build, `YYYY-MM-DDTHH:MM:SSZ`.
 pub const BUILD_DATE: &str = env!("CAN2MODBUS_BUILD_DATE");
+/// Modbus map file compiled in, chosen at build time (`MODBUS_MAP` in
+/// `build-options.env`): e.g. `dbc/example.csv`, or `none`.
+pub const MODBUS_MAP_FILE: &str = env!("CAN2MODBUS_MODBUS_MAP_FILE");
 
 /// Bridge configuration.
 #[derive(Debug, Clone, Serialize)]

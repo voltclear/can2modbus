@@ -1,8 +1,11 @@
 //! - Generates Rust types from `proto/heartbeat.proto` with prost.
 //! - Generates Rust code from every `dbc/*.dbc` file with dbc-codegen into
 //!   `src/can_messages/generated/` (not committed).
-//! - Checks every Modbus map file `dbc/*.csv` against its DBC file and
-//!   generates `src/modbus_map/generated/` from them (see `build/modbus_map.rs`).
+//! - Reads the build options (see [`BuildOptions`]): the default CAN interface
+//!   and the Modbus map file, chosen with `scripts/build.sh` / `build.ps1`.
+//! - Checks the selected Modbus map file `dbc/<name>.csv` against its DBC file
+//!   and generates `src/modbus_map/generated/` from it (see
+//!   `build/modbus_map.rs`).
 //! - Records the git commit and build date for the startup log line
 //!   (`CAN2MODBUS_GIT_COMMIT`, `CAN2MODBUS_BUILD_DATE`).
 
@@ -18,8 +21,9 @@ mod modbus_map;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let options = BuildOptions::read(&manifest_dir.join("../.."))?;
     compile_protos(&manifest_dir)?;
-    generate_dbc_code(&manifest_dir)?;
+    generate_dbc_code(&manifest_dir, &options)?;
     get_build_info(&manifest_dir);
     Ok(())
 }
@@ -42,7 +46,7 @@ fn compile_protos(manifest_dir: &Path) -> Result<(), Box<dyn std::error::Error>>
 ///
 /// plus a `mod.rs` declaring them. Everything in `generated/` is produced here,
 /// and only rewritten when its content changes.
-fn generate_dbc_code(manifest_dir: &Path) -> Result<(), Box<dyn Error>> {
+fn generate_dbc_code(manifest_dir: &Path, options: &BuildOptions) -> Result<(), Box<dyn Error>> {
     let dbc_dir = manifest_dir.join("../../dbc");
     let out_dir = manifest_dir.join("src/can_messages/generated");
     // Directories: re-run when any file in them is added, changed or removed.
@@ -137,7 +141,175 @@ fn generate_dbc_code(manifest_dir: &Path) -> Result<(), Box<dyn Error>> {
 
     let map_dir = manifest_dir.join("src/modbus_map/generated");
     println!("cargo:rerun-if-changed={}", map_dir.display());
-    modbus_map::generate(&dbc_dir, &read_files, &map_dir)?;
+    // Only the DBC file of the selected map; the others get no Modbus map.
+    let selected: Vec<_> = read_files
+        .into_iter()
+        .filter(|dbc| {
+            options
+                .modbus_map
+                .as_ref()
+                .is_some_and(|map| dbc.path.with_extension("csv") == dbc_dir.join(map))
+        })
+        .collect();
+    modbus_map::generate(&dbc_dir, &selected, &map_dir)?;
+    Ok(())
+}
+
+/// File with the build options, written by `scripts/build.sh` / `build.ps1`
+/// (not committed): `KEY=value` lines, `#` comments.
+const OPTIONS_FILE: &str = "build-options.env";
+/// Environment variables that override the file, e.g. for CI.
+const CAN_INTERFACE_ENV: &str = "CAN2MODBUS_BUILD_CAN_INTERFACE";
+const MODBUS_MAP_ENV: &str = "CAN2MODBUS_BUILD_MODBUS_MAP";
+
+/// Choices made at build time, compiled into the binaries.
+///
+/// - `CAN_INTERFACE`: the default CAN interface (`--can-interface` still
+///   overrides it at run time): `can0` etc. (SocketCAN, Linux), `slcan`,
+///   `slcan:<port>` or `sim`. Only passed on to the crate.
+/// - `MODBUS_MAP`: the map file below.
+struct BuildOptions {
+    /// Modbus map file in `dbc/`, e.g. `example.csv`; `None` = no Modbus map.
+    modbus_map: Option<String>,
+}
+
+impl BuildOptions {
+    /// From the environment, else `build-options.env`, else the defaults:
+    /// `can0` on Linux and `slcan` elsewhere; the map file if `dbc/` has only
+    /// one. Sets `CAN2MODBUS_DEFAULT_CAN_INTERFACE` and
+    /// `CAN2MODBUS_MODBUS_MAP_FILE` for the crate.
+    fn read(root: &Path) -> Result<Self, Box<dyn Error>> {
+        let path = root.join(OPTIONS_FILE);
+        println!("cargo:rerun-if-changed={}", path.display());
+        println!("cargo:rerun-if-env-changed={CAN_INTERFACE_ENV}");
+        println!("cargo:rerun-if-env-changed={MODBUS_MAP_ENV}");
+        let mut file = std::collections::BTreeMap::new();
+        if let Ok(text) = fs::read_to_string(&path) {
+            for (i, line) in text.lines().enumerate() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                let Some((key, value)) = line.split_once('=') else {
+                    return Err(format!("{OPTIONS_FILE}:{}: expected KEY=value", i + 1).into());
+                };
+                let value = value.trim().trim_matches('"').to_string();
+                file.insert(key.trim().to_string(), value);
+            }
+        }
+        // The value and where it came from, for error messages.
+        let get = |env: &str, key: &str| {
+            let from_env = std::env::var(env).ok().map(|v| (v, env.to_string()));
+            from_env
+                .or_else(|| {
+                    let from_file = file.get(key)?;
+                    Some((from_file.clone(), format!("{key} in {OPTIONS_FILE}")))
+                })
+                .filter(|(v, _)| !v.trim().is_empty())
+        };
+
+        let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+        let (can_interface, source) =
+            get(CAN_INTERFACE_ENV, "CAN_INTERFACE").unwrap_or_else(|| {
+                let default = if target_os == "linux" {
+                    "can0"
+                } else {
+                    "slcan"
+                };
+                (default.to_string(), "the default".to_string())
+            });
+        check_can_interface(&can_interface, &target_os)
+            .map_err(|e| format!("CAN interface `{can_interface}` ({source}): {e}"))?;
+
+        let dbc_dir = root.join("dbc");
+        let maps = map_files(&dbc_dir)?;
+        let modbus_map = match get(MODBUS_MAP_ENV, "MODBUS_MAP") {
+            Some((v, _)) if v == "none" => None,
+            Some((v, source)) => {
+                // Accept `example`, `example.csv` and `dbc/example.csv`.
+                let name = v.trim_start_matches("dbc/").trim_start_matches("dbc\\");
+                let name = if name.ends_with(".csv") {
+                    name.to_string()
+                } else {
+                    format!("{name}.csv")
+                };
+                if !maps.contains(&name) {
+                    return Err(format!(
+                        "Modbus map `{v}` ({source}): no dbc/{name} with a DBC file next to it \
+                         (choose from: {}, none)",
+                        maps.join(", ")
+                    )
+                    .into());
+                }
+                Some(name)
+            }
+            None if maps.len() <= 1 => maps.first().cloned(),
+            None => {
+                return Err(format!(
+                    "several Modbus map files ({}): choose one with scripts/build.sh or \
+                     scripts/build.ps1 (or set {MODBUS_MAP_ENV})",
+                    maps.join(", ")
+                )
+                .into())
+            }
+        };
+
+        println!("cargo:rustc-env=CAN2MODBUS_DEFAULT_CAN_INTERFACE={can_interface}");
+        // The Modbus map unit tests are written for dbc/example.csv.
+        println!("cargo::rustc-check-cfg=cfg(can2modbus_example_map)");
+        if modbus_map.as_deref() == Some("example.csv") {
+            println!("cargo:rustc-cfg=can2modbus_example_map");
+        }
+        println!(
+            "cargo:rustc-env=CAN2MODBUS_MODBUS_MAP_FILE={}",
+            modbus_map
+                .as_ref()
+                .map_or("none".to_string(), |m| format!("dbc/{m}"))
+        );
+        Ok(Self { modbus_map })
+    }
+}
+
+/// Map files `dbc/<name>.csv` that have a `dbc/<name>.dbc`, sorted.
+fn map_files(dbc_dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut maps: Vec<String> = fs::read_dir(dbc_dir)
+        .map_err(|e| format!("cannot read {}: {e}", dbc_dir.display()))?
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|path| {
+            path.extension().is_some_and(|e| e == "csv") && path.with_extension("dbc").exists()
+        })
+        .filter_map(|path| path.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect();
+    maps.sort();
+    Ok(maps)
+}
+
+/// Same forms as `CanInterface::from_str`; SocketCAN only for Linux targets.
+fn check_can_interface(value: &str, target_os: &str) -> Result<(), String> {
+    if value == "sim" || value == "slcan" {
+        return Ok(());
+    }
+    if let Some(port) = value.strip_prefix("slcan:") {
+        return if port.trim().is_empty() {
+            Err("no serial port after `slcan:`".into())
+        } else {
+            Ok(())
+        };
+    }
+    let valid_name = value.len() <= 15
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    if !valid_name {
+        return Err(
+            "expected a SocketCAN interface such as can0, slcan, slcan:<port> or sim".into(),
+        );
+    }
+    if target_os != "linux" {
+        return Err(format!(
+            "SocketCAN is only available on Linux, not {target_os}; use slcan or sim"
+        ));
+    }
     Ok(())
 }
 

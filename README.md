@@ -19,23 +19,15 @@ Cargo.toml                 Rust workspace (version + repository URL live here)
 proto/heartbeat.proto      Heartbeat packet definition (Rust + TS are generated from it)
 buf.gen.yaml               TypeScript code generation config (-> src/gen/)
 dbc/*.dbc                  CAN databases (Rust is generated from them)
+dbc/*.csv                  Modbus maps, one per DBC file (see Modbus map)
+scripts/build.sh, .ps1     choose the build options, then check, test and build (BUILD.md)
 crates/can2modbus-core/    Bridge, CAN backends, Modbus server, heartbeat and logging, shared by the CLI and the app
 crates/can2modbus-cli/     `can2modbus` binary
 src-tauri/                 Tauri app (Rust side: commands exposing the bridge)
 src/, index.html           TypeScript frontend (Vite)
 ```
 
-## Prerequisites
-
-- [Rust](https://rustup.rs) 1.89 or newer, installed via rustup (distro packages such as Ubuntu's `cargo`/`rustc` are usually too old)
-- [Node.js](https://nodejs.org) 20+ (only for the frontend / desktop app)
-- For the desktop app, the Tauri system dependencies for your OS:
-  <https://tauri.app/start/prerequisites/>
-  (on Debian/Ubuntu: `libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`)
-
-## 1. Command-line binary
-
-Needs only Rust; the root `cargo` commands skip the Tauri crate.
+## Command-line usage
 
 ```bash
 cargo run -- --help
@@ -43,48 +35,22 @@ cargo run -- --can-interface can0 --modbus-bind 0.0.0.0:502   # serve the networ
 cargo run -- --can-interface slcan:COM5 --can-bitrate 250000
 cargo run -- --can-interface sim          # simulated CAN traffic, no hardware
 cargo run -- --json --duration-secs 5     # JSON status lines, exit after 5s
-cargo build --release                     # -> target/release/can2modbus(.exe)
 ```
 
-Build the binary for every OS natively on that OS (or let the Release workflow do it).
-
-## 2. Frontend only, in the browser (developer mode)
-
-Run the TypeScript UI in a normal browser, without Tauri, with hot reload:
-
-```bash
-npm install
-npm run dev          # http://localhost:1420
-cargo run            # in a second terminal: the Rust service, for live heartbeats
-```
-
-The bridge status card uses a mock backend; the page shows "Browser dev mode
-(mock backend)" so it is clear which backend is active. The heartbeat table is
-real: the page connects to the running service's WebSocket on
-`ws://127.0.0.1:61149` (override with `VITE_HEARTBEAT_WS_URL`) and reconnects
-automatically whenever the service is (re)started.
-
-`npm run build` type-checks and builds the static frontend to `dist/`.
-
-## 3. Desktop app (Tauri)
-
-```bash
-npm install
-npm run app:dev      # run the app with hot reload (real Rust backend)
-npm run app:build    # package installers -> target/release/bundle/
-```
-
-Tauri builds installers for the OS it runs on; use the Release workflow to get all three.
+The desktop app takes the same options; see [BUILD.md](BUILD.md) to run it
+with hot reload (`npm run app:dev`) or the UI alone in a browser (`npm run dev`).
 
 ## CAN interfaces
 
-`--can-interface` (or `CAN2MODBUS_CAN_INTERFACE`) chooses the backend
-(`crates/can2modbus-core/src/can/`):
+The default interface is chosen at build time (see
+[Building](BUILD.md#build-options-can-interface-and-modbus-map)); `--can-interface` (or
+`CAN2MODBUS_CAN_INTERFACE`) overrides it at run time. The backends are in
+`crates/can2modbus-core/src/can/`:
 
 | Interface | Backend | Platforms |
 |---|---|---|
-| `can0`, `vcan0`, … | SocketCAN | Linux (default: `can0`) |
-| `slcan` | SLCAN, the one CANable adapter plugged in | Linux, macOS, Windows (default on macOS/Windows) |
+| `can0`, `vcan0`, … | SocketCAN | Linux (default unless chosen otherwise: `can0`) |
+| `slcan` | SLCAN, the one CANable adapter plugged in | Linux, macOS, Windows (default on macOS/Windows unless chosen otherwise) |
 | `slcan:<port>` | SLCAN on that serial port | Linux, macOS, Windows |
 | `sim` | simulated frames (ID 0x7FF every 50 ms) | all |
 
@@ -138,8 +104,9 @@ allow the program through the firewall when listening on the network).
 Which DBC signals the Modbus server serves, and where, is defined per DBC
 file in a **map file** with the same name and the extension `.csv`, in the same
 directory: `dbc/example.csv` maps signals of `dbc/example.dbc`. Only the
-signals listed are mapped. A DBC file without a map file maps nothing; a map
-file without a DBC file fails the build.
+signals listed are mapped. One map file is compiled in, chosen at build time
+(see [Building](BUILD.md#build-options-can-interface-and-modbus-map)); only that one is
+checked. A map file without a DBC file fails the build.
 
 ```csv
 table,address,signal,type,scale,word_order,description
@@ -170,25 +137,10 @@ then every `GenMsgCycleTime` (only on writes if the message has none). Signals
 of that message that no client wrote are sent as 0. Writes to addresses that
 aren't mapped get exception 02, values out of range exception 03.
 
-**Checks.** `build.rs` checks every map file against its DBC file before
-generating code, and fails the build with `dbc/<name>.csv:<line>: …` for:
-
-- a signal that isn't in the DBC (with a "did you mean"), or an ambiguous one;
-- a non-boolean signal (not 1-bit unsigned) in `COIL`/`INPUT_STATUS`, or a
-  missing or wrong `type`;
-- a DBC range × scale that doesn't fit the type (e.g. `PackCurrent`
-  −3276.8…3276.7 A × 10 needs `i16`, not `u16`);
-- overlapping addresses in a table, across all map files (each table has its
-  own addresses), addresses past 65535, or input registers 0–1 (reserved for
-  the heartbeat sequence number);
-- a multiplexed signal in a writable table (readable ones update when their
-  group arrives), float or extended-multiplexed signals, CAN FD messages.
-
-Losing resolution (e.g. 0.1 V steps with scale 1) is only a warning.
-
-The generated code (`crates/can2modbus-core/src/modbus_map/generated/`, not
-committed) reads and writes the signals with the dbc-codegen code, so it
-can't get out of step with the DBC file.
+**Checks.** The build stops with `dbc/<name>.csv:<line>: …` for any mistake
+in the map (unknown signals, types too small for the DBC range, overlapping
+addresses, …); the full list is in
+[BUILD.md](BUILD.md#modbus-map-checks-and-generated-code).
 
 The app's **Modbus map** tab documents the map: one table per Modbus table
 (coil status, input status, holding registers, input registers), headed with
@@ -247,39 +199,8 @@ cargo run -- --listen                     # see what the network sees: print rec
 cargo run -- --heartbeat-interface 2      # multicast on a specific interface index (0 = OS default)
 ```
 
-Code is generated from the `.proto` automatically; you never edit generated files:
-
-- **Rust:** `crates/can2modbus-core/build.rs` runs prost on every `cargo build`
-  (`protoc` is bundled via `protoc-bin-vendored`).
-- **TypeScript:** `npm run dev`, `npm run build` and the Tauri commands run
-  `npm run proto:gen` (buf + protobuf-es) into `src/gen/`. After editing the
-  `.proto` while `npm run dev` is running, restart it or run `npm run proto:gen`.
-
-## CAN messages from DBC files
-
-Every `.dbc` file in [dbc/](dbc/) is turned into a Rust module at build time by
-`crates/can2modbus-core/build.rs`, using [dbc-codegen](https://github.com/oxibus/dbc-codegen):
-
-```
-crates/can2modbus-core/src/can_messages/
-  mod.rs               re-exports the generated modules
-  generated/           never edit:
-    mod.rs
-    <name>.rs            one module per DBC, regenerated when dbc/ changes
-    <name>_tests.rs      generated round-trip tests for every message in it
-  test/                hand-written tests, run by `cargo test`
-    mod.rs, dbc_example.rs
-```
-
-[dbc/example.dbc](dbc/example.dbc) is an example (a BMS/charger pair)
-To add, change or remove DBC files, just edit `dbc/` and run:
-
-```bash
-cargo test -p can2modbus-core
-```
-
-Tests for specific signal values are hand-written in `test/` (declare each file
-in `test/mod.rs`); `test/dbc_example.rs` covers `dbc/example.dbc`.
+How the code is generated from the `.proto` is in
+[BUILD.md](BUILD.md#heartbeat-protobuf).
 
 ## Logging
 
@@ -300,18 +221,6 @@ Default log directory: `~/.local/share/can2modbus/logs/` (Linux),
 `<file>.1` at startup. During development, the environment variable is the
 easiest way to set the desktop app's level, e.g.
 `CAN2MODBUS_LOG_LEVEL=debug npm run app:dev`.
-
-## Releases
-
-Push a tag to build everything on GitHub Actions and attach it to a draft release:
-
-```bash
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-When bumping the version, update `Cargo.toml` (`[workspace.package]`),
-`src-tauri/tauri.conf.json` and `package.json`.
 
 ## Project URL
 

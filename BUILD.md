@@ -1,0 +1,201 @@
+# Building CAN2Modbus
+
+How to build, test and release the CLI and the desktop app. What they do and
+how to run them is in the [README](README.md).
+
+## Prerequisites
+
+- [Rust](https://rustup.rs) 1.89 or newer, installed via rustup (distro packages such as Ubuntu's `cargo`/`rustc` are usually too old)
+- [Node.js](https://nodejs.org) 20+ (only for the frontend / desktop app)
+- For the desktop app, the Tauri system dependencies for your OS:
+  <https://tauri.app/start/prerequisites/>
+  (on Debian/Ubuntu: `libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`)
+
+## Build options: CAN interface and Modbus map
+
+Two options are chosen at build time and compiled in:
+
+- **CAN interface**: the one the CLI and the app open by default
+  (`--can-interface` still overrides it at run time, e.g. `sim` for a test);
+- **Modbus map**: which `dbc/<name>.csv` (with its `dbc/<name>.dbc`) is served
+  over Modbus, or `none` for the heartbeat registers only.
+
+`scripts/build.sh` (Linux, macOS) and `scripts/build.ps1` (Windows) ask for
+both, offering the serial ports and map files found, save the answers in
+`build-options.env` (not committed; the next run offers them as defaults), and
+then, stopping at the first failure:
+
+1. check the map against its DBC file, generate the Rust code and run the tests
+   (`cargo test -p can2modbus-core -p can2modbus-cli`);
+2. build the core and the CLI (`cargo build --release`);
+3. build the desktop app (`npm run app:build`), unless `--no-app` / `-NoApp`.
+   On Linux, `build.sh` first checks for the Tauri system libraries
+   (WebKitGTK, GTK, librsvg, patchelf) and, if any are missing, prints the
+   `apt` command and offers to build without the app.
+
+```bash
+scripts/build.sh
+scripts/build.sh --can-interface slcan --modbus-map example.csv --yes --no-app
+```
+
+```powershell
+scripts\build.ps1
+scripts\build.ps1 -CanInterface slcan:COM5 -ModbusMap example.csv -Yes -NoApp
+```
+
+Plain `cargo` commands use the saved options too. Without `build-options.env`
+the defaults are `can0` on Linux and `slcan` elsewhere, and the map file if
+`dbc/` has exactly one. `CAN2MODBUS_BUILD_CAN_INTERFACE` and
+`CAN2MODBUS_BUILD_MODBUS_MAP` override the file (e.g. in CI). An invalid
+choice stops the build with a message saying where the value came from. The
+startup log shows both (`Default CAN`, `Modbus map`).
+
+## Building by hand
+
+The script runs these steps; they can also be run one by one (with the options
+saved in `build-options.env`, or the defaults).
+
+### Command-line binary
+
+Needs only Rust; the root `cargo` commands skip the Tauri crate.
+
+```bash
+cargo build --release                     # -> target/release/can2modbus(.exe)
+```
+
+Build the binary for every OS natively on that OS (or let the Release workflow do it).
+How to run it is in the [README](README.md#command-line-usage).
+
+### Frontend only, in the browser (developer mode)
+
+Run the TypeScript UI in a normal browser, without Tauri, with hot reload:
+
+```bash
+npm install
+npm run dev          # http://localhost:1420
+cargo run            # in a second terminal: the Rust service, for live heartbeats
+```
+
+The bridge status card uses a mock backend; the page shows "Browser dev mode
+(mock backend)" so it is clear which backend is active. The heartbeat table is
+real: the page connects to the running service's WebSocket on
+`ws://127.0.0.1:61149` (override with `VITE_HEARTBEAT_WS_URL`) and reconnects
+automatically whenever the service is (re)started.
+
+`npm run build` type-checks and builds the static frontend to `dist/`.
+
+### Desktop app (Tauri)
+
+```bash
+npm install
+npm run app:dev      # run the app with hot reload (real Rust backend)
+npm run app:build    # package installers -> target/release/bundle/
+```
+
+Tauri builds installers for the OS it runs on; use the Release workflow to get all three.
+
+**WSL (WSLg): the app runs but no window appears.** The log shows the bridge
+starting, but no window opens. GTK is waiting for WSLg's display server, which
+has stopped responding; the same would happen to any Linux GUI app. Check with
+`gdb -p $(pgrep -x can2modbus-app) -batch -ex bt`: a stack ending in
+`wl_display_roundtrip` under `gtk_init_check` means WSLg's Wayland connection is
+stuck. Restart WSL from Windows PowerShell, which stops everything running in
+WSL:
+
+```powershell
+wsl --shutdown
+```
+
+Then open the WSL terminal again and start the app. A related sign is
+`xdg-desktop-portal` failing with a timeout (`systemctl --user status
+xdg-desktop-portal`), which delays the window by 25 s.
+`libEGL warning: DRI3 error` is harmless: WSL has no GPU device for WebKit,
+which then renders in software.
+
+## Tests
+
+```bash
+cargo test -p can2modbus-core -p can2modbus-cli   # what the build script runs
+scripts/run-test.sh                               # the whole workspace, regenerating the DBC code first
+```
+
+`cargo test --workspace` (and `scripts/run-test.sh`) also builds the Tauri
+crate, so on Linux it needs the desktop app's system libraries.
+
+## Generated code
+
+Generated files are never edited or committed; they are rebuilt from their
+sources on every build.
+
+### Heartbeat protobuf
+
+Code is generated from [proto/heartbeat.proto](proto/heartbeat.proto):
+
+- **Rust:** `crates/can2modbus-core/build.rs` runs prost on every `cargo build`
+  (`protoc` is bundled via `protoc-bin-vendored`).
+- **TypeScript:** `npm run dev`, `npm run build` and the Tauri commands run
+  `npm run proto:gen` (buf + protobuf-es) into `src/gen/`. After editing the
+  `.proto` while `npm run dev` is running, restart it or run `npm run proto:gen`.
+
+### CAN messages from DBC files
+
+Every `.dbc` file in [dbc/](dbc/) is turned into a Rust module at build time by
+`crates/can2modbus-core/build.rs`, using [dbc-codegen](https://github.com/oxibus/dbc-codegen):
+
+```
+crates/can2modbus-core/src/can_messages/
+  mod.rs               re-exports the generated modules
+  generated/           never edit:
+    mod.rs
+    <name>.rs            one module per DBC, regenerated when dbc/ changes
+    <name>_tests.rs      generated round-trip tests for every message in it
+  test/                hand-written tests, run by `cargo test`
+    mod.rs, dbc_example.rs
+```
+
+[dbc/example.dbc](dbc/example.dbc) is an example (a BMS/charger pair).
+To add, change or remove DBC files, just edit `dbc/` and run:
+
+```bash
+cargo test -p can2modbus-core
+```
+
+Tests for specific signal values are hand-written in `test/` (declare each file
+in `test/mod.rs`); `test/dbc_example.rs` covers `dbc/example.dbc`.
+
+### Modbus map: checks and generated code
+
+The map file format is in the [README](README.md#modbus-map).
+
+**Checks.** `build.rs` checks the selected map file against its DBC file before
+generating code, and fails the build with `dbc/<name>.csv:<line>: …` for:
+
+- a signal that isn't in the DBC (with a "did you mean"), or an ambiguous one;
+- a non-boolean signal (not 1-bit unsigned) in `COIL`/`INPUT_STATUS`, or a
+  missing or wrong `type`;
+- a DBC range × scale that doesn't fit the type (e.g. `PackCurrent`
+  −3276.8…3276.7 A × 10 needs `i16`, not `u16`);
+- overlapping addresses in a table (each table has its own addresses),
+  addresses past 65535, or input registers 0–1 (reserved for the heartbeat
+  sequence number);
+- a multiplexed signal in a writable table (readable ones update when their
+  group arrives), float or extended-multiplexed signals, CAN FD messages.
+
+Losing resolution (e.g. 0.1 V steps with scale 1) is only a warning.
+
+The generated code (`crates/can2modbus-core/src/modbus_map/generated/`, not
+committed) reads and writes the signals with the dbc-codegen code, so it
+can't get out of step with the DBC file.
+
+## Releases
+
+Push a tag to build everything on GitHub Actions and attach it to a draft release:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+To bump the version, run `scripts/bump-version.sh` (or `scripts/bump-version.sh
+1.2.3`): it updates `Cargo.toml` (`[workspace.package]`),
+`src-tauri/tauri.conf.json`, `package.json` and their lock files.

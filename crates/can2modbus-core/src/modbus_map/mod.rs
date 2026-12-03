@@ -1,11 +1,11 @@
 //! Modbus map: which DBC signals the Modbus server serves, and where.
 //!
 //! Each `dbc/<name>.dbc` file may have a map file next to it, `dbc/<name>.csv`
-//! (format in README.md, "Modbus map"). `build.rs` checks every map file
-//! against its DBC file, fails the build on any mistake, and generates
-//! `generated/mod.rs` (not committed) with:
+//! (format in README.md, "Modbus map"). One is chosen at build time
+//! (BUILD.md). `build.rs` checks it against its DBC file, fails the build on
+//! any mistake, and generates `generated/mod.rs` (not committed) with:
 //!
-//! - [`POINTS`]: one [`Point`] per row of every map file;
+//! - [`POINTS`]: one [`Point`] per row of the map file;
 //! - `decode`: reads the mapped signals' raw values from a received frame with
 //!   the dbc-codegen code in `can_messages`;
 //! - [`TX_MESSAGES`] and `encode`: CAN messages that carry writable signals,
@@ -490,5 +490,7 @@ impl WriteHandler for ModbusMap {
     }
 }
 
-#[cfg(test)]
+/// Written for the map in `dbc/example.csv`: run when it is the one compiled
+/// in (see build.rs).
+#[cfg(all(test, can2modbus_example_map))]
 mod tests;

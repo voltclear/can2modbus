@@ -41,6 +41,8 @@ fn logs_to_file_with_levels_and_modules() {
         format!("Git commit  : {}", can2modbus_core::GIT_COMMIT),
         format!("Build date  : {}", can2modbus_core::BUILD_DATE),
         format!("Version     : {}", can2modbus_core::VERSION),
+        format!("Default CAN : {}", can2modbus_core::can::DEFAULT_INTERFACE),
+        format!("Modbus map  : {}", can2modbus_core::MODBUS_MAP_FILE),
         "Log level   : INFO".to_string(),
         format!("Log file    : {}", path.display()),
     ];

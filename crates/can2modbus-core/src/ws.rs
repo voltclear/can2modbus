@@ -236,15 +236,27 @@ mod tests {
         let hello = WsMessage::hello(61148).to_json();
         assert!(
             hello.starts_with(
-                r#"{"type":"hello","group":"ff02::eedc:1","port":61148,"modbusMap":{"points":[{"table":"INPUT_REGISTER","address":2,"#
+                r#"{"type":"hello","group":"ff02::eedc:1","port":61148,"modbusMap":{"points":["#
             ),
             "{hello}"
         );
-        assert!(hello.contains(r#""name":"BMS.PackVoltage""#), "{hello}");
-        assert!(
-            hello.contains(r#""txMessages":[{"name":"ChargerCommand""#),
-            "{hello}"
-        );
+        // The map compiled in (chosen at build time).
+        if cfg!(can2modbus_example_map) {
+            assert!(
+                hello.contains(r#""points":[{"table":"INPUT_REGISTER","address":2,"#),
+                "{hello}"
+            );
+            assert!(hello.contains(r#""name":"BMS.PackVoltage""#), "{hello}");
+            assert!(
+                hello.contains(r#""txMessages":[{"name":"ChargerCommand""#),
+                "{hello}"
+            );
+        } else if crate::MODBUS_MAP_FILE == "none" {
+            assert!(
+                hello.contains(r#""modbusMap":{"points":[],"txMessages":[]}"#),
+                "{hello}"
+            );
+        }
         let hb = WsMessage::Heartbeat {
             sent_at_ms: 5,
             payload: vec![1, 2],

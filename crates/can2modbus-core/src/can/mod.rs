@@ -29,14 +29,10 @@ use std::io;
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
-/// Default `--can-interface`: SocketCAN `can0` on Linux, the first CANable
-/// found over SLCAN elsewhere.
-#[cfg(target_os = "linux")]
-pub const DEFAULT_INTERFACE: &str = "can0";
-/// Default `--can-interface`: SocketCAN `can0` on Linux, the first CANable
-/// found over SLCAN elsewhere.
-#[cfg(not(target_os = "linux"))]
-pub const DEFAULT_INTERFACE: &str = "slcan";
+/// Default `--can-interface`, chosen at build time (`CAN_INTERFACE` in
+/// `build-options.env`, see `scripts/build.sh`): SocketCAN `can0` on Linux and
+/// the first CANable found over SLCAN elsewhere, unless chosen otherwise.
+pub const DEFAULT_INTERFACE: &str = env!("CAN2MODBUS_DEFAULT_CAN_INTERFACE");
 
 /// Bus bitrate used by SLCAN when none is given. SocketCAN interfaces are
 /// configured outside this program (`ip link set can0 type can bitrate …`).

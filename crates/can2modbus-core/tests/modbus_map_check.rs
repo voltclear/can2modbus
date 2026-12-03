@@ -248,3 +248,24 @@ fn map_without_dbc() {
         checked.errors
     );
 }
+
+#[test]
+fn unselected_map_is_not_checked() {
+    // build.rs passes only the DBC file of the selected map; a map file
+    // next to another DBC file is not an error.
+    let dir = std::env::temp_dir().join(format!(
+        "can2modbus-map-test-{}-unselected",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("other.dbc"), EXAMPLE_DBC).unwrap();
+    std::fs::write(
+        dir.join("other.csv"),
+        "table,address,signal\nCOIL,0,NO.Such\n",
+    )
+    .unwrap();
+    let checked = check(&dir, &[]).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(checked.errors, Vec::<String>::new());
+}
