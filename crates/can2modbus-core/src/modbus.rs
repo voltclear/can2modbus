@@ -9,7 +9,7 @@
 //! The server runs on its own thread with a single-threaded tokio runtime, so
 //! the rest of the program stays synchronous. Any unit (slave) ID is accepted.
 
-use crate::{info, warning};
+use crate::{debug, info, warning};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,7 +26,9 @@ pub const DEFAULT_PORT: u16 = 512;
 /// accept clients from the network.
 pub const DEFAULT_BIND: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), DEFAULT_PORT);
-/// Number of input registers served (addresses `0..INPUT_REGISTER_COUNT`).
+/// Number of input registers that can hold data (addresses
+/// `0..INPUT_REGISTER_COUNT`). All other addresses read as 0, so clients may
+/// read any range (many default to 10, 40 or 100 registers).
 pub const INPUT_REGISTER_COUNT: u16 = 16;
 /// Input registers `SEQUENCE_REGISTER` and `SEQUENCE_REGISTER + 1`: sequence
 /// number of the latest heartbeat (u32, high word first).
@@ -71,26 +73,37 @@ impl Registers {
             .copied()
     }
 
-    /// `quantity` input registers from `address`, or the Modbus exception
-    /// for an invalid request.
+    /// `quantity` input registers from `address`; registers without data read
+    /// as 0. Errors are the Modbus exceptions for an invalid request: a
+    /// quantity of 0 or over 125, or a range past address 65535.
     pub fn read_input(&self, address: u16, quantity: u16) -> Result<Vec<u16>, ExceptionCode> {
         if quantity == 0 || quantity > MAX_READ {
             return Err(ExceptionCode::IllegalDataValue);
         }
         let start = usize::from(address);
         let end = start + usize::from(quantity);
+        if end > 1 << 16 {
+            return Err(ExceptionCode::IllegalDataAddress);
+        }
         let input = self.input.lock().unwrap();
-        input
-            .get(start..end)
-            .map(<[u16]>::to_vec)
-            .ok_or(ExceptionCode::IllegalDataAddress)
+        Ok((start..end)
+            .map(|i| input.get(i).copied().unwrap_or(0))
+            .collect())
     }
 }
 
 /// Answers one client's requests.
+/// One service per connection; dropped when the client disconnects.
 struct Service {
+    client: SocketAddr,
     registers: Arc<Registers>,
     requests: Arc<AtomicU64>,
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        debug!("Modbus client {} disconnected", self.client);
+    }
 }
 
 impl tokio_modbus::server::Service for Service {
@@ -101,6 +114,7 @@ impl tokio_modbus::server::Service for Service {
 
     fn call(&self, request: Self::Request) -> Self::Future {
         self.requests.fetch_add(1, Ordering::Relaxed);
+        debug!("Modbus request from {}: {request:?}", self.client);
         let response = match request {
             Request::ReadInputRegisters(address, quantity) => self
                 .registers
@@ -108,6 +122,13 @@ impl tokio_modbus::server::Service for Service {
                 .map(Response::ReadInputRegisters),
             _ => Err(ExceptionCode::IllegalFunction),
         };
+        match &response {
+            Ok(response) => debug!("Modbus response to {}: {response:?}", self.client),
+            Err(exception) => debug!(
+                "Modbus exception to {}: {exception:?} ({exception})",
+                self.client
+            ),
+        }
         std::future::ready(response)
     }
 }
@@ -144,13 +165,14 @@ impl ModbusServer {
                     info!("Modbus client {client} connected");
                     let result = accept_tcp_connection(stream, client, |_| {
                         Ok(Some(Service {
+                            client,
                             registers: Arc::clone(&registers),
                             requests: Arc::clone(&requests),
                         }))
                     });
                     async move { result }
                 };
-                let on_process_error = |e: io::Error| info!("Modbus client disconnected: {e}");
+                let on_process_error = |e: io::Error| info!("Modbus client connection error: {e}");
                 let result = runtime.block_on(Server::new(listener).serve_until(
                     &on_connected,
                     on_process_error,
@@ -219,16 +241,24 @@ mod tests {
                 .map(|r| r.len()),
             Ok(usize::from(INPUT_REGISTER_COUNT))
         );
+        // Past the registers with data: zeros, e.g. ModScan's default of 40.
         assert_eq!(
             registers.read_input(INPUT_REGISTER_COUNT - 1, 2),
-            Err(ExceptionCode::IllegalDataAddress)
+            Ok(vec![0, 0])
+        );
+        let forty = registers.read_input(0, 40).unwrap();
+        assert_eq!((forty.len(), forty[1], forty[39]), (40, 7, 0));
+        assert_eq!(registers.read_input(u16::MAX, 1), Ok(vec![0]));
+        assert_eq!(
+            registers.read_input(0, MAX_READ + 1),
+            Err(ExceptionCode::IllegalDataValue)
         );
         assert_eq!(
             registers.read_input(0, 0),
             Err(ExceptionCode::IllegalDataValue)
         );
         assert_eq!(
-            registers.read_input(u16::MAX, 1),
+            registers.read_input(u16::MAX, 2),
             Err(ExceptionCode::IllegalDataAddress)
         );
     }
@@ -275,9 +305,9 @@ mod tests {
             request(server.local_addr(), &[0x03, 0, 0, 0, 1]),
             [0x83, 0x01]
         );
-        // Past the end: exception 0x02.
+        // Beyond address 65535: exception 0x02.
         assert_eq!(
-            request(server.local_addr(), &[0x04, 0, 15, 0, 2]),
+            request(server.local_addr(), &[0x04, 0xFF, 0xFF, 0, 2]),
             [0x84, 0x02]
         );
         assert_eq!(requests.load(Ordering::Relaxed), 3);

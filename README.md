@@ -124,25 +124,7 @@ By default the bridge serves Modbus TCP on **`127.0.0.1:512`**, so only clients
 on the same computer can connect (to `127.0.0.1`, port 512). To accept clients
 from the network, listen on all interfaces, e.g. `--modbus-bind 0.0.0.0:512`
 (or the standard Modbus port, `0.0.0.0:502`); clients then connect to the
-computer's IP address. The UI
-shows the address and whether the server is listening, and every heartbeat
-carries it in `modbus_addr`. In browser dev mode the UI takes it from the
-service's heartbeats, since the mock backend can't know it. Change it
-with `--modbus-bind <ADDR>` or `CAN2MODBUS_MODBUS_BIND` (CLI and desktop app).
-
-| Function | Registers | Content |
-|---|---|---|
-| 04 Read Input Registers | 0–1 (30001–30002) | heartbeat `sequence_number`, 32-bit unsigned, high word first (goes up once per second) |
-| 04 Read Input Registers | 2–15 (30003–30016) | 0 for now (CAN signals go here) |
-| anything else | | exception 01 (Illegal Function) |
-
-Register 0 is the high word and register 1 the low word, so the value is
-`reg0 × 65536 + reg1`. In most Modbus tools that is "32-bit unsigned, big-endian"
-(also called ABCD). The registers match the `sequence_number` of the latest
-heartbeat, so they keep counting while the bridge is stopped and started, and
-start again from 0 when the service restarts. Reads outside 0–15 get exception
-02 (Illegal Data Address). Any unit ID is
-accepted. The server starts and stops with the bridge (Start/Stop in the app).
+computer's IP address.
 
 **Ports below 1024 on Linux**, including the default 512 and the standard 502,
 are privileged: as a normal user, starting the server fails with "Permission
@@ -231,34 +213,8 @@ crates/can2modbus-core/src/can_messages/
     mod.rs, dbc_example.rs
 ```
 
-[dbc/example.dbc](dbc/example.dbc) is an example (a BMS/charger pair) that
-becomes `can2modbus_core::can_messages::example`:
-
-```rust
-use can2modbus_core::can_messages::example::*;
-use embedded_can::Frame;
-
-// Build a message to send: physical values in, range-checked against the DBC.
-let tx = BmsStatus::new(400.0, -12.5, 80.0, BmsStatusState::Charging, -10)?;
-let (id, bytes) = (tx.id(), tx.data());
-
-// Decode a received frame by CAN ID + payload.
-match Messages::from_can_message(id, bytes)? {
-    Messages::BmsStatus(m) => println!("{} V, {} A", m.pack_voltage(), m.pack_current()),
-    other => println!("{other:?}"),
-}
-```
-
-Per message you get a struct with getters/setters per signal (scaled values and
-`*_raw_val` variants), `MESSAGE_ID`, `MESSAGE_SIZE`, `MESSAGE_CYCLE_TIME_MS`
-(from `GenMsgCycleTime`), enums for value tables (`VAL_`), multiplexed signal
-groups, and the `embedded_can::Frame` trait. Module names are the file name in
-snake_case, e.g. `dbc/BmsV2.dbc` -> `can_messages::bms_v2`.
-Every DBC file is tested automatically: `build.rs` generates `<name>_tests.rs`
-with one test per message, which checks that the raw bytes round-trip, that
-`Messages::from_can_message` decodes the message's CAN ID to the right type,
-that every signal can be read, and that wrong-size payloads are rejected. To
-add, change or remove DBC files, just edit `dbc/` and run:
+[dbc/example.dbc](dbc/example.dbc) is an example (a BMS/charger pair)
+To add, change or remove DBC files, just edit `dbc/` and run:
 
 ```bash
 cargo test -p can2modbus-core
@@ -304,7 +260,3 @@ When bumping the version, update `Cargo.toml` (`[workspace.package]`),
 The GitHub URL shown in the app and in `can2modbus --help` comes from
 `repository` in the root `Cargo.toml`. Update it there once the repository exists.
 
-## License
-
-MIT – see [LICENSE](LICENSE). Free to use, modify and redistribute; provided
-without warranty.
