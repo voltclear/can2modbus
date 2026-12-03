@@ -1,0 +1,29 @@
+# Modbus map for example.dbc: which DBC signals the Modbus server serves, and where.
+# The format is described in README.md ("Modbus map"). build.rs checks this file
+# against example.dbc and fails the build on any mistake.
+#
+# - table: COIL, INPUT_STATUS (read-only bits), HOLDING_REGISTER, INPUT_REGISTER (read-only)
+# - address: 0-based, as sent on the wire (ModScan's 30001 is input register 0)
+# - signal: Source.Signal (Source = transmitting node), or Source.Message.Signal
+# - type: u16, i16, u32, i32, f32 for registers; empty or bool for COIL/INPUT_STATUS
+# - scale: register = physical value x scale (default 1), or "raw" for the raw CAN value
+# - word_order: high_first (default) or low_first, for 32-bit types
+#
+# Input registers 0-1 are reserved for the heartbeat sequence number.
+table,address,signal,type,scale,word_order,description
+INPUT_REGISTER,2,BMS.PackVoltage,u16,10,,Pack voltage in 0.1 V
+INPUT_REGISTER,3,BMS.PackCurrent,i16,10,,"Pack current in 0.1 A, negative = discharging"
+INPUT_REGISTER,4,BMS.StateOfCharge,u16,2,,State of charge in 0.5 %
+INPUT_REGISTER,5,BMS.State,u16,,,
+INPUT_REGISTER,6,BMS.MaxTemperature,i16,,,Highest cell temperature in degC
+INPUT_REGISTER,7,BMS.MaxChargeVoltage,f32,,,Maximum charge voltage in V (32-bit float)
+INPUT_REGISTER,9,BMS.MaxChargeCurrent,u32,10,low_first,"Maximum charge current in 0.1 A (32-bit, low word first)"
+INPUT_REGISTER,11,BMS.Cell1Voltage,u16,1000,,Cell 1 voltage in mV
+INPUT_REGISTER,12,BMS.Cell2Voltage,u16,1000,,Cell 2 voltage in mV
+INPUT_REGISTER,13,BMS.Cell3Voltage,u16,1000,,Cell 3 voltage in mV
+INPUT_REGISTER,14,BMS.Cell4Voltage,u16,1000,,Cell 4 voltage in mV
+INPUT_STATUS,0,CHARGER.Enable,,,,Charger enable as last seen on the bus
+COIL,0,CHARGER.Enable,,,,Write 1 to enable the charger
+HOLDING_REGISTER,0,CHARGER.RequestedVoltage,u16,10,,Requested voltage in 0.1 V
+HOLDING_REGISTER,1,CHARGER.RequestedCurrent,u16,10,,Requested current in 0.1 A
+HOLDING_REGISTER,2,CHARGER.Enable,u16,,,Charger enable as a register (0 or 1)

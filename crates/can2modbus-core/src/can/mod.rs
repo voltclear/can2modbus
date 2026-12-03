@@ -250,12 +250,23 @@ pub fn open(interface: &CanInterface, bitrate: Option<u32>) -> io::Result<Box<dy
     }
 }
 
-/// Fake bus for `sim`: receives a counter frame (ID 0x7FF) every 50 ms, and
-/// every frame sent to it (loopback).
+/// Fake bus for `sim`. Receives:
+/// - a counter frame (ID 0x7FF, u32 little-endian) every 50 ms;
+/// - the messages of the Modbus map that the bridge doesn't send
+///   ([`crate::modbus_map::SIM_MESSAGES`]) at their cycle time (1 s if not
+///   set), with every signal sweeping through its range;
+/// - every frame sent to it (loopback), so Modbus writes show up as received.
 pub struct SimulatedBus {
-    next_at: Instant,
-    counter: u32,
+    sources: Vec<SimSource>,
     loopback: VecDeque<CanFrame>,
+}
+
+struct SimSource {
+    next_at: Instant,
+    period: Duration,
+    step: u64,
+    /// Index into `SIM_MESSAGES`; `None` for the counter frame.
+    message: Option<usize>,
 }
 
 impl SimulatedBus {
@@ -263,9 +274,33 @@ impl SimulatedBus {
     pub const PERIOD: Duration = Duration::from_millis(50);
 
     pub fn new() -> Self {
+        let now = Instant::now();
+        let counter = SimSource {
+            next_at: now + Self::PERIOD,
+            period: Self::PERIOD,
+            step: 0,
+            message: None,
+        };
+        let messages = crate::modbus_map::SIM_MESSAGES
+            .iter()
+            .enumerate()
+            .map(|(i, message)| {
+                let ms = if message.cycle_time_ms == 0 {
+                    1000
+                } else {
+                    message.cycle_time_ms
+                };
+                let period = Duration::from_millis(u64::from(ms));
+                SimSource {
+                    // Staggered, so frames don't all arrive at once.
+                    next_at: now + period + Duration::from_millis(7 * (i as u64 + 1)),
+                    period,
+                    step: 0,
+                    message: Some(i),
+                }
+            });
         Self {
-            next_at: Instant::now() + Self::PERIOD,
-            counter: 0,
+            sources: std::iter::once(counter).chain(messages).collect(),
             loopback: VecDeque::new(),
         }
     }
@@ -288,15 +323,26 @@ impl CanBus for SimulatedBus {
             return Ok(Some(frame));
         }
         let now = Instant::now();
-        if self.next_at > now + timeout {
+        // The earliest source; on a tie the first (the counter).
+        let source = self
+            .sources
+            .iter_mut()
+            .min_by_key(|s| s.next_at)
+            .expect("the counter source always exists");
+        if source.next_at > now + timeout {
             std::thread::sleep(timeout);
             return Ok(None);
         }
-        std::thread::sleep(self.next_at.saturating_duration_since(now));
-        self.next_at += Self::PERIOD;
-        self.counter = self.counter.wrapping_add(1);
-        let id = StandardId::new(Self::ID).expect("valid standard ID");
-        Ok(CanFrame::new(id, &self.counter.to_le_bytes()))
+        std::thread::sleep(source.next_at.saturating_duration_since(now));
+        source.next_at += source.period;
+        source.step += 1;
+        Ok(match source.message {
+            None => {
+                let id = StandardId::new(Self::ID).expect("valid standard ID");
+                CanFrame::new(id, &(source.step as u32).to_le_bytes())
+            }
+            Some(i) => crate::modbus_map::simulate(i, source.step),
+        })
     }
 }
 

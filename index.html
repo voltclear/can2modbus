@@ -21,6 +21,12 @@
         <span id="state" class="badge">…</span>
       </header>
 
+      <nav class="tabs">
+        <a href="#status" class="tab" data-page="status">Status</a>
+        <a href="#map" class="tab" data-page="map">Modbus map</a>
+      </nav>
+
+      <div id="page-status" class="page">
       <section class="card">
         <div class="stats">
           <div class="stat"><span class="label">Uptime</span><span id="uptime" class="value">—</span></div>
@@ -65,6 +71,11 @@
         </div>
         <p id="hb-empty" class="muted">Waiting for heartbeats…</p>
       </section>
+      </div>
+
+      <div id="page-map" class="page" hidden>
+        <div id="map-tables"></div>
+      </div>
 
       <footer class="footer">
         <a id="repo" href="#" target="_blank" rel="noreferrer">GitHub</a>

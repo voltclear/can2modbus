@@ -9,16 +9,21 @@
 //! Every message is a JSON text frame tagged by `type`:
 //!
 //! ```json
-//! {"type":"hello","group":"ff02::eedc:1","port":61148}
+//! {"type":"hello","group":"ff02::eedc:1","port":61148,"modbusMap":{"points":[…],"txMessages":[…]}}
 //! {"type":"heartbeat","sentAtMs":1764553530717,"payload":[10,10,99,97],"multicastError":null}
+//! {"type":"modbusLive","canFramesRx":120,"canFramesTx":3,"points":[{"rx":12,"tx":0,"writes":0,"value":"350.2 V","words":[3502],"rxAgeMs":40}]}
 //! ```
 //!
-//! `hello` is sent once after connecting and says where the heartbeat is
-//! multicast to. `payload` is the protobuf `can2modbus.v1.Heartbeat` exactly as
+//! `hello` is sent once after connecting; it says where the heartbeat is
+//! multicast to, and describes the Modbus map (`modbus_map::POINTS`).
+//! `modbusLive` is sent every [`MAP_LIVE_INTERVAL`] with the live statistics
+//! of each point, in the same order. `payload` is the protobuf `can2modbus.v1.Heartbeat` exactly as
 //! multicast, which the UI decodes with the code generated from
 //! `proto/heartbeat.proto`. `multicastError` is set if sending it failed.
 
 use crate::heartbeat::{SentHeartbeat, MULTICAST_GROUP};
+use crate::modbus_map::{Point, PointLive, TxMessage, POINTS, TX_MESSAGES};
+use crate::Bridge;
 use serde::Serialize;
 use std::io::{self, ErrorKind};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -33,6 +38,8 @@ pub const DEFAULT_WS_PORT: u16 = 61149;
 
 /// How long a client may take to complete the WebSocket handshake.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How often `modbusLive` is sent (see [`WsServer::send_map_live`]).
+pub const MAP_LIVE_INTERVAL: Duration = Duration::from_millis(250);
 /// Upper bound on the delay between broadcasting a message and sending it.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -47,12 +54,26 @@ pub enum WsMessage {
     Hello {
         group: String,
         port: u16,
+        modbus_map: MapInfo,
     },
     Heartbeat {
         sent_at_ms: u64,
         payload: Vec<u8>,
         multicast_error: Option<String>,
     },
+    ModbusLive {
+        can_frames_rx: u64,
+        can_frames_tx: u64,
+        points: Vec<PointLive>,
+    },
+}
+
+/// The Modbus map, as generated from `dbc/*.csv`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MapInfo {
+    pub points: &'static [Point],
+    pub tx_messages: &'static [TxMessage],
 }
 
 impl WsMessage {
@@ -60,6 +81,19 @@ impl WsMessage {
         Self::Hello {
             group: MULTICAST_GROUP.to_string(),
             port: heartbeat_port,
+            modbus_map: MapInfo {
+                points: POINTS,
+                tx_messages: TX_MESSAGES,
+            },
+        }
+    }
+
+    pub fn modbus_live(bridge: &Bridge) -> Self {
+        let status = bridge.status();
+        Self::ModbusLive {
+            can_frames_rx: status.can_frames_rx,
+            can_frames_tx: status.can_frames_tx,
+            points: bridge.map().live(),
         }
     }
 
@@ -113,6 +147,23 @@ impl WsServer {
     /// `ws://` URL clients connect to.
     pub fn url(&self) -> String {
         format!("ws://{}", self.local_addr)
+    }
+
+    /// Sends `bridge`'s live Modbus map statistics to every client every
+    /// [`MAP_LIVE_INTERVAL`], for as long as the process runs.
+    pub fn send_map_live(&self, bridge: Arc<Bridge>) {
+        let server = self.clone();
+        let spawned = thread::Builder::new()
+            .name("ws-map-live".into())
+            .spawn(move || loop {
+                thread::sleep(MAP_LIVE_INTERVAL);
+                if !server.clients.lock().unwrap().is_empty() {
+                    server.broadcast(&WsMessage::modbus_live(&bridge));
+                }
+            });
+        if let Err(e) = spawned {
+            crate::error!("cannot start sending Modbus map statistics: {e}");
+        }
     }
 
     /// Sends `message` to every connected client.
@@ -182,9 +233,17 @@ mod tests {
 
     #[test]
     fn message_json_format() {
-        assert_eq!(
-            &*WsMessage::hello(61148).to_json(),
-            r#"{"type":"hello","group":"ff02::eedc:1","port":61148}"#
+        let hello = WsMessage::hello(61148).to_json();
+        assert!(
+            hello.starts_with(
+                r#"{"type":"hello","group":"ff02::eedc:1","port":61148,"modbusMap":{"points":[{"table":"INPUT_REGISTER","address":2,"#
+            ),
+            "{hello}"
+        );
+        assert!(hello.contains(r#""name":"BMS.PackVoltage""#), "{hello}");
+        assert!(
+            hello.contains(r#""txMessages":[{"name":"ChargerCommand""#),
+            "{hello}"
         );
         let hb = WsMessage::Heartbeat {
             sent_at_ms: 5,

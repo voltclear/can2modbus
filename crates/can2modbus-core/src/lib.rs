@@ -4,9 +4,11 @@
 //! Tauri desktop app, so all real work belongs here.
 //!
 //! The worker receives CAN frames through [`can`] (SocketCAN, SLCAN or
-//! simulated), and the [`modbus`] TCP server lets clients read the registers.
-//! Mapping CAN signals to registers is still to do (see TODO.md); for now input
-//! registers 0–1 hold the heartbeat sequence number ([`Bridge::record_heartbeat`]).
+//! simulated); the [`modbus_map`] (generated from `dbc/*.csv`) puts the mapped
+//! signals into the Modbus tables, which the [`modbus`] TCP server serves.
+//! Client writes to coils and holding registers become CAN frames that the
+//! worker sends. Input registers 0–1 hold the heartbeat sequence number
+//! ([`Bridge::record_heartbeat`]).
 
 /// CAN bus access: SocketCAN (Linux) and SLCAN adapters (all platforms).
 pub mod can;
@@ -17,10 +19,13 @@ pub mod heartbeat;
 pub mod logging;
 /// Modbus TCP server.
 pub mod modbus;
+/// DBC signals ↔ Modbus tables, from `dbc/*.csv`.
+pub mod modbus_map;
 pub mod ws;
 
 use can::{CanBus, CanInterface};
 use modbus::{ModbusServer, Registers};
+use modbus_map::ModbusMap;
 use serde::Serialize;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -140,6 +145,8 @@ pub struct Status {
     /// Why the CAN interface could not be opened or failed, while it is down.
     pub can_error: Option<String>,
     pub can_frames_rx: u64,
+    /// CAN frames sent (from Modbus writes).
+    pub can_frames_tx: u64,
     /// Address the Modbus server is listening on, while it is.
     pub modbus_address: Option<SocketAddr>,
     /// Why the Modbus server could not start, if it didn't.
@@ -155,6 +162,7 @@ struct Counters {
     can_connected: AtomicBool,
     can_error: Mutex<Option<String>>,
     can_frames_rx: AtomicU64,
+    can_frames_tx: AtomicU64,
     /// Shared with the Modbus server, which counts the requests it answers.
     modbus_requests: Arc<AtomicU64>,
     errors: AtomicU64,
@@ -166,7 +174,7 @@ pub struct Bridge {
     counters: Arc<Counters>,
     started_at: Mutex<Option<Instant>>,
     worker: Mutex<Option<JoinHandle<()>>>,
-    registers: Arc<Registers>,
+    map: Arc<ModbusMap>,
     modbus: Mutex<Option<ModbusServer>>,
     modbus_error: Mutex<Option<String>>,
 }
@@ -178,7 +186,7 @@ impl Bridge {
             counters: Arc::default(),
             started_at: Mutex::new(None),
             worker: Mutex::new(None),
-            registers: Arc::default(),
+            map: Arc::new(ModbusMap::new(Arc::default())),
             modbus: Mutex::new(None),
             modbus_error: Mutex::new(None),
         }
@@ -196,13 +204,19 @@ impl Bridge {
     /// Puts a sent heartbeat's sequence number into input registers 0–1
     /// ([`modbus::SEQUENCE_REGISTER`]); call it from the heartbeat observer.
     pub fn record_heartbeat(&self, heartbeat: &heartbeat::SentHeartbeat) {
-        self.registers
+        self.map
+            .registers()
             .set_input_u32(modbus::SEQUENCE_REGISTER, heartbeat.sequence_number);
     }
 
     /// The registers served to Modbus clients.
     pub fn registers(&self) -> &Arc<Registers> {
-        &self.registers
+        self.map.registers()
+    }
+
+    /// The Modbus map, e.g. for its live statistics.
+    pub fn map(&self) -> &Arc<ModbusMap> {
+        &self.map
     }
 
     pub fn config(&self) -> &BridgeConfig {
@@ -231,14 +245,16 @@ impl Bridge {
         self.start_modbus();
         let counters = Arc::clone(&self.counters);
         let config = self.config.clone();
-        *worker = Some(thread::spawn(move || run_worker(&config, &counters)));
+        let map = Arc::clone(&self.map);
+        *worker = Some(thread::spawn(move || run_worker(&config, &counters, &map)));
     }
 
     fn start_modbus(&self) {
         let bind = self.config.modbus_bind;
         let result = ModbusServer::start(
             bind,
-            Arc::clone(&self.registers),
+            Arc::clone(self.map.registers()),
+            Some(Arc::clone(&self.map) as Arc<dyn modbus::WriteHandler>),
             Arc::clone(&self.counters.modbus_requests),
         );
         let (server, error) = match result {
@@ -297,6 +313,7 @@ impl Bridge {
             can_connected: self.counters.can_connected.load(Ordering::Relaxed),
             can_error: self.counters.can_error.lock().unwrap().clone(),
             can_frames_rx: self.counters.can_frames_rx.load(Ordering::Relaxed),
+            can_frames_tx: self.counters.can_frames_tx.load(Ordering::Relaxed),
             modbus_address: self.modbus_address(),
             modbus_error: self.modbus_error.lock().unwrap().clone(),
             modbus_requests: self.counters.modbus_requests.load(Ordering::Relaxed),
@@ -312,7 +329,7 @@ impl Drop for Bridge {
     }
 }
 
-/// How long to wait for a CAN frame before checking whether to stop.
+/// Longest wait for a CAN frame before checking whether to stop.
 const RECV_TIMEOUT: Duration = Duration::from_millis(100);
 /// How long to wait before opening the CAN interface again after a failure.
 const REOPEN_DELAY: Duration = Duration::from_secs(1);
@@ -321,12 +338,13 @@ const REOPEN_DELAY: Duration = Duration::from_secs(1);
 ///
 /// Keeps the CAN interface open: if opening fails or the connection breaks
 /// (e.g. a USB adapter is unplugged), it retries every [`REOPEN_DELAY`].
-///
-/// TODO: map received frames to Modbus registers (TODO.md).
-fn run_worker(config: &BridgeConfig, counters: &Counters) {
+/// Received frames update the Modbus map; frames the map wants sent (after
+/// client writes) are sent when due.
+fn run_worker(config: &BridgeConfig, counters: &Counters, map: &ModbusMap) {
     let interface = &config.can_interface;
     let mut bus: Option<Box<dyn CanBus>> = None;
     let mut retry_at = Instant::now();
+    let mut tx_error: Option<String> = None;
 
     while counters.running.load(Ordering::SeqCst) {
         let Some(open_bus) = bus.as_mut() else {
@@ -358,12 +376,35 @@ fn run_worker(config: &BridgeConfig, counters: &Counters) {
             continue;
         };
 
-        match open_bus.recv(RECV_TIMEOUT) {
-            Ok(Some(frame)) => {
-                counters.can_frames_rx.fetch_add(1, Ordering::Relaxed);
-                crate::debug!("CAN rx {frame}");
+        let timeout = map
+            .next_due(Instant::now())
+            .map_or(RECV_TIMEOUT, |due| due.min(RECV_TIMEOUT));
+        let result = open_bus.recv(timeout);
+        if let Ok(Some(frame)) = &result {
+            counters.can_frames_rx.fetch_add(1, Ordering::Relaxed);
+            crate::debug!("CAN rx {frame}");
+            map.on_frame(frame);
+        }
+        for frame in map.due_frames(Instant::now()) {
+            crate::debug!("CAN tx {frame}");
+            match open_bus.send(&frame) {
+                Ok(()) => {
+                    counters.can_frames_tx.fetch_add(1, Ordering::Relaxed);
+                    tx_error = None;
+                }
+                Err(e) => {
+                    // E.g. no other node acknowledging; log each new problem once.
+                    let message = e.to_string();
+                    if tx_error.as_deref() != Some(message.as_str()) {
+                        crate::warning!("CAN {interface}: cannot send {frame}: {message}");
+                        counters.errors.fetch_add(1, Ordering::Relaxed);
+                        tx_error = Some(message);
+                    }
+                }
             }
-            Ok(None) => {}
+        }
+        match result {
+            Ok(_) => {}
             Err(e) => {
                 crate::warning!("CAN {interface} failed: {e}; reopening");
                 counters.errors.fetch_add(1, Ordering::Relaxed);

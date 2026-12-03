@@ -48,10 +48,18 @@
 
 ## Modbus
 
-- [x] Modbus TCP server on `--modbus-bind` (default `127.0.0.1:512`), read-only:
-  function 04, any input register (unused ones read 0). Registers 0–1 hold the heartbeat sequence
-  number (u32, high word first).
-- [ ] Map decoded DBC signals to Modbus registers (from register 2).
-- [ ] Writes (function 06/16 to holding registers) turned into CAN frames.
+- [x] Modbus TCP server on `--modbus-bind` (default `127.0.0.1:512`): all four
+  tables, any address readable (unused ones read 0). Input registers 0–1 hold
+  the heartbeat sequence number (u32, high word first).
+- [x] Map DBC signals to Modbus (`dbc/<name>.csv`, checked by build.rs).
+- [x] Writes (functions 05/06/15/16 to coils and holding registers) sent as
+  CAN frames at the message's cycle time.
+- [ ] Writable multiplexed signals, float (`SIG_VALTYPE_`) signals, extended
+  multiplexing.
+- [ ] Transmitted messages: signals no client has written are sent as 0. Consider
+  initial values from the DBC (`GenSigStartValue`), and a way to stop sending.
+- [ ] Our own transmitted frames aren't received back on SocketCAN, so input
+  statuses/registers mapped from a message the bridge sends only change if
+  another node sends it.
 - [ ] Show the computer's IP addresses in the app. `0.0.0.0` isn't an address
   a client can connect to.

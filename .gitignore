@@ -7,3 +7,5 @@ src-tauri/gen/schemas
 /src/gen/
 # Generated from dbc/*.dbc by build.rs
 /crates/can2modbus-core/src/can_messages/generated/
+# Generated from dbc/*.csv by build.rs
+/crates/can2modbus-core/src/modbus_map/generated/

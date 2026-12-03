@@ -1,6 +1,8 @@
 //! - Generates Rust types from `proto/heartbeat.proto` with prost.
 //! - Generates Rust code from every `dbc/*.dbc` file with dbc-codegen into
 //!   `src/can_messages/generated/` (not committed).
+//! - Checks every Modbus map file `dbc/*.csv` against its DBC file and
+//!   generates `src/modbus_map/generated/` from them (see `build/modbus_map.rs`).
 //! - Records the git commit and build date for the startup log line
 //!   (`CAN2MODBUS_GIT_COMMIT`, `CAN2MODBUS_BUILD_DATE`).
 
@@ -10,6 +12,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+#[path = "build/modbus_map.rs"]
+mod modbus_map;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -57,6 +62,7 @@ fn generate_dbc_code(manifest_dir: &Path) -> Result<(), Box<dyn Error>> {
     fs::create_dir_all(&out_dir)?;
     let mut modules = BTreeSet::new();
     let mut generated_files = BTreeSet::new();
+    let mut read_files = Vec::new();
     let mut mod_rs = String::from(
         "//! Rust code generated from `dbc/*.dbc` by `build.rs` (dbc-codegen).\n\
          //! Do not edit: regenerated on every build, and not committed.\n",
@@ -85,6 +91,11 @@ fn generate_dbc_code(manifest_dir: &Path) -> Result<(), Box<dyn Error>> {
             .generate()
             .map_err(|e| format!("cannot generate Rust code from {}: {e}", path.display()))?;
         write_if_changed(&out_dir.join(format!("{module}.rs")), &code)?;
+        read_files.push(modbus_map::DbcFile {
+            path: path.clone(),
+            module: module.clone(),
+            content: content.clone(),
+        });
         generated_files.insert(module.clone());
         mod_rs.push_str(&format!(
             "\n/// Generated from `dbc/{file_name}`.\n\
@@ -123,6 +134,10 @@ fn generate_dbc_code(manifest_dir: &Path) -> Result<(), Box<dyn Error>> {
         }
     }
     write_if_changed(&out_dir.join("mod.rs"), &mod_rs)?;
+
+    let map_dir = manifest_dir.join("src/modbus_map/generated");
+    println!("cargo:rerun-if-changed={}", map_dir.display());
+    modbus_map::generate(&dbc_dir, &read_files, &map_dir)?;
     Ok(())
 }
 

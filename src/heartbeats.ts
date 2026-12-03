@@ -29,6 +29,9 @@ function cell(text: string, className?: string): HTMLTableCellElement {
 /** Called with every heartbeat that could be decoded. */
 export type HeartbeatListener = (heartbeat: Heartbeat, receivedAtMs: number) => void;
 
+/** Called with every WebSocket message (e.g. the Modbus map), and with `null` when the connection is lost. */
+export type MessageListener = (msg: WsMessage | null) => void;
+
 function decode(msg: HeartbeatMessage): Heartbeat | Error {
   try {
     return fromBinary(HeartbeatSchema, new Uint8Array(msg.payload));
@@ -66,12 +69,14 @@ function row(
 
 /**
  * Connects to the service's WebSocket and shows the heartbeats it sends,
- * newest first, with the time the UI received them. Reconnects automatically,
- * e.g. when the service is started after the page.
+ * newest first, with the time the UI received them. Every message is also
+ * passed to `onMessage`. Reconnects automatically, e.g. when the service is
+ * started after the page.
  */
 export async function startHeartbeatView(
   backend: Backend,
   onHeartbeat?: HeartbeatListener,
+  onMessage?: MessageListener,
 ): Promise<void> {
   const info = await backend.heartbeatInfo();
   const group = document.getElementById("hb-group")!;
@@ -121,6 +126,9 @@ export async function startHeartbeatView(
     ws.onmessage = (event) => {
       const receivedAtMs = Date.now();
       const msg = JSON.parse(String(event.data)) as WsMessage;
+      if (onMessage) {
+        onMessage(msg);
+      }
       if (msg.type === "hello") {
         group.textContent = `[${msg.group}]:${msg.port}`;
       } else if (msg.type === "heartbeat") {
@@ -140,6 +148,9 @@ export async function startHeartbeatView(
     };
 
     ws.onclose = () => {
+      if (onMessage) {
+        onMessage(null);
+      }
       if (connected) {
         log.warning(`lost connection to ${url}; retrying`);
       } else if (!warned) {

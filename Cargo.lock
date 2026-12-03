@@ -494,10 +494,12 @@ name = "can2modbus-core"
 version = "0.1.0"
 dependencies = [
  "bitvec",
+ "can-dbc",
  "chrono",
  "dbc-codegen",
  "dirs",
  "embedded-can",
+ "heck",
  "log",
  "prost",
  "prost-build",

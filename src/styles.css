@@ -8,6 +8,7 @@
   --ok: #1a7f37;
   --off: #9a6700;
   --danger: #cf222e;
+  --slow: #6f8f00;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: var(--text);
   background: var(--bg);
@@ -24,6 +25,7 @@
     --ok: #3fb950;
     --off: #d29922;
     --danger: #f85149;
+    --slow: #a3be3c;
   }
 }
 
@@ -132,3 +134,75 @@ tbody tr:first-child td { font-weight: 600; }
 #hb-connection.ok { color: var(--ok); }
 #hb-connection.warn { color: var(--off); }
 tr.failed td { color: var(--danger); }
+
+/* ---- Pages ---- */
+.app.wide { max-width: 1180px; }
+.page { display: flex; flex-direction: column; gap: 16px; }
+.page[hidden] { display: none; }
+
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); }
+.tab {
+  padding: 8px 14px;
+  color: var(--muted);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  font-size: 0.9rem;
+}
+.tab:hover { color: var(--text); }
+.tab.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+
+/* ---- Modbus map ---- */
+#map-tables { display: flex; flex-direction: column; gap: 16px; }
+.map-table {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.map-heading { display: flex; align-items: baseline; gap: 12px; }
+h3 { margin: 0; font-size: 1rem; }
+.flow { font-size: 0.85rem; font-weight: 600; cursor: help; }
+.flow.ro { color: var(--accent); }
+.flow.rw { color: var(--ok); }
+
+table.map td { vertical-align: top; }
+table.map tbody tr:first-child td { font-weight: normal; }
+table.map td.signal { width: 100%; }
+.signal-name { cursor: pointer; border-bottom: 1px dotted var(--muted); }
+.popup {
+  position: fixed;
+  z-index: 10;
+  max-width: min(420px, calc(100vw - 16px));
+  padding: 8px 10px;
+  white-space: pre-line;
+  font-size: 0.8rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+table.map td.unit { font-weight: 700; }
+/* Fixed widths: the columns don't move as the numbers change. */
+.fixed {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.rate-box { width: 7ch; margin-left: auto; }
+.value-box { width: 12ch; margin-left: auto; }
+table.map td.rate.fast { color: var(--ok); font-weight: 700; }
+table.map td.rate.slow { color: var(--slow); font-weight: 700; }
+.map-table.writable td.value.by-can { color: var(--accent); }
+.map-table.writable td.value.by-modbus { color: var(--danger); }
+/* No CAN update for 10 cycle times: rate and value greyed out (a value a
+   client wrote keeps its colour). */
+table.map tr.stale td.rate,
+table.map tr.stale td.value:not(.by-modbus) { color: var(--muted); opacity: 0.6; }
+
+

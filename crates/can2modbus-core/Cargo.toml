@@ -35,9 +35,18 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "macros"]
 [target.'cfg(target_os = "linux")'.dependencies]
 socketcan = { version = "4", default-features = false }
 
+[dev-dependencies]
+# tests/modbus_map_check.rs tests build/modbus_map.rs.
+can-dbc = "10"
+heck = "0.5"
+
 [build-dependencies]
 # Generates Rust code from dbc/*.dbc (see build.rs).
 dbc-codegen = "0.4"
+# Parses the DBC files to check the Modbus map files (build/modbus_map.rs);
+# the same versions dbc-codegen uses, so its naming rules can be followed.
+can-dbc = "10"
+heck = "0.5"
 prost-build = "0.14"
 # Ships protoc binaries for Linux/macOS/Windows, so no system install is needed.
 protoc-bin-vendored = "3"

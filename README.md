@@ -8,8 +8,9 @@ A CAN to Modbus bridge written in Rust. It ships two ways:
   `.deb`/`.rpm`/`.AppImage` (Linux), `.app`/`.dmg` (macOS) and `.msi`/`.exe` (Windows).
 
 > The bridge receives CAN frames (SocketCAN or SLCAN, see [CAN interfaces](#can-interfaces))
-> and runs a read-only [Modbus TCP server](#modbus-server). CAN signals are not
-> mapped to registers yet; see [TODO.md](TODO.md).
+> and runs a [Modbus TCP server](#modbus-server). The DBC signals listed in a
+> [Modbus map](#modbus-map) file are served as registers, and client writes are
+> sent as CAN frames. What's still missing is in [TODO.md](TODO.md).
 
 ## Layout
 
@@ -111,13 +112,6 @@ cargo run -- --can-interface slcan:/dev/ttyACM0       # Linux
 The desktop app takes the same `--can-interface` / `--can-bitrate` options and
 environment variables, e.g. `CAN2MODBUS_CAN_INTERFACE=sim npm run app:dev`.
 
-If the interface can't be opened, or breaks (e.g. the adapter is unplugged),
-the bridge keeps running and retries every second. The status shows the CAN
-link state and the reason (`canConnected`, `canError`), and each new failure
-counts as an error. Received frames are logged at `--log-level debug`. Only
-classic CAN is supported for now; see [TODO.md](TODO.md) for CAN FD and the
-SLCAN speed limit.
-
 ## Modbus server
 
 By default the bridge serves Modbus TCP on **`127.0.0.1:512`**, so only clients
@@ -139,6 +133,70 @@ cargo run -- --modbus-bind 0.0.0.0:1502
 
 Windows and macOS allow these ports without extra rights (Windows may ask to
 allow the program through the firewall when listening on the network).
+
+## Modbus map
+
+Which DBC signals the Modbus server serves, and where, is defined per DBC
+file in a **map file** with the same name and the extension `.csv`, in the same
+directory: `dbc/example.csv` maps signals of `dbc/example.dbc`. Only the
+signals listed are mapped. A DBC file without a map file maps nothing; a map
+file without a DBC file fails the build.
+
+```csv
+table,address,signal,type,scale,word_order,description
+INPUT_REGISTER,2,BMS.PackVoltage,u16,10,,Pack voltage in 0.1 V
+INPUT_REGISTER,7,BMS.MaxChargeVoltage,f32,,,Maximum charge voltage in V
+INPUT_STATUS,0,CHARGER.Enable,,,,Charger enable as last seen on the bus
+COIL,0,CHARGER.Enable,,,,Write 1 to enable the charger
+HOLDING_REGISTER,0,CHARGER.RequestedVoltage,u16,10,,Requested voltage in 0.1 V
+```
+
+Lines starting with `#` are comments; fields containing commas are quoted.
+
+| Column | Required | Meaning |
+|---|---|---|
+| `table` | yes | `COIL`, `INPUT_STATUS`, `HOLDING_REGISTER` or `INPUT_REGISTER` |
+| `address` | yes | First address, 0-based as sent on the wire (0–65535, or `0x` hex). Client software often shows input register 0 as 30001, holding register 0 as 40001 |
+| `signal` | yes | `Source.Signal`, where Source is the node that sends the message (`BO_ … BMS`), e.g. `BMS.PackVoltage`. If that is ambiguous, `Source.Message.Signal` |
+| `type` | registers | `u16`, `i16` (one register); `u32`, `i32`, `f32` (two consecutive registers). Empty or `bool` for coils and input statuses |
+| `scale` | no | Register = physical value × scale, rounded; default 1. `raw` = the raw CAN value |
+| `word_order` | no | For 32-bit types: `high_first` (default) or `low_first` |
+| `description` | no | Shown in the app; defaults to the DBC comment |
+
+**Direction.** Input registers and input statuses are read-only: received CAN
+frames update them. Holding registers and coils are read/write: they show the
+value from the bus, and a client write (functions 05, 06, 15, 16) is checked
+against the signal's DBC range and then sent in its CAN message, right away and
+then every `GenMsgCycleTime` (only on writes if the message has none). Signals
+of that message that no client wrote are sent as 0. Writes to addresses that
+aren't mapped get exception 02, values out of range exception 03.
+
+**Checks.** `build.rs` checks every map file against its DBC file before
+generating code, and fails the build with `dbc/<name>.csv:<line>: …` for:
+
+- a signal that isn't in the DBC (with a "did you mean"), or an ambiguous one;
+- a non-boolean signal (not 1-bit unsigned) in `COIL`/`INPUT_STATUS`, or a
+  missing or wrong `type`;
+- a DBC range × scale that doesn't fit the type (e.g. `PackCurrent`
+  −3276.8…3276.7 A × 10 needs `i16`, not `u16`);
+- overlapping addresses in a table, across all map files (each table has its
+  own addresses), addresses past 65535, or input registers 0–1 (reserved for
+  the heartbeat sequence number);
+- a multiplexed signal in a writable table (readable ones update when their
+  group arrives), float or extended-multiplexed signals, CAN FD messages.
+
+Losing resolution (e.g. 0.1 V steps with scale 1) is only a warning.
+
+The generated code (`crates/can2modbus-core/src/modbus_map/generated/`, not
+committed) reads and writes the signals with the dbc-codegen code, so it
+can't get out of step with the DBC file.
+
+The app's **Modbus map** tab documents the map: one table per Modbus table,
+headed with its direction of data flow (CAN → Modbus for read-only, CAN ⇄ Modbus
+for read/write), and every register with its signal (click it for the
+description and CAN details), encoding, measured update rate, value and unit.
+With `--can-interface sim`, the mapped messages are simulated at their cycle time,
+so this works without hardware.
 
 ## Heartbeat
 

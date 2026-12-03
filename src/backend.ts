@@ -53,6 +53,7 @@ function createMockBackend(): Backend {
       canConnected: startedAt !== null,
       canError: null,
       canFramesRx,
+      canFramesTx: 0,
       // The real address comes from the service's heartbeat (see main.ts).
       modbusAddress: null,
       modbusError: null,

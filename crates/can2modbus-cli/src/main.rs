@@ -216,9 +216,17 @@ fn print_packet(packet: &ReceivedPacket, json: bool) {
     }
 }
 
+/// Ctrl+C asks the program to stop; a second Ctrl+C exits at once, in case
+/// stopping hangs.
 fn ctrl_c_channel() -> Receiver<()> {
     let (tx, rx) = mpsc::channel();
+    let mut pressed = false;
     ctrlc::set_handler(move || {
+        if pressed {
+            warning!("second Ctrl+C: exiting without finishing the shutdown");
+            std::process::exit(130);
+        }
+        pressed = true;
         let _ = tx.send(());
     })
     .expect("failed to install Ctrl+C handler");
@@ -272,6 +280,9 @@ fn run(args: &Args, stop: &Receiver<()>, deadline: Option<Instant>) -> ExitCode 
     bridge.start();
 
     let ws = start_ws(args);
+    if let Some(ws) = &ws {
+        ws.send_map_live(Arc::clone(&bridge));
+    }
     let config = HeartbeatConfig {
         service_name: args.service_name.clone(),
         serial_number: args.serial_number,
@@ -306,7 +317,7 @@ fn run(args: &Args, stop: &Receiver<()>, deadline: Option<Instant>) -> ExitCode 
             interval.min(d.saturating_duration_since(Instant::now()))
         });
         if stop.recv_timeout(wait).is_ok() {
-            notice!("Ctrl+C received, shutting down");
+            notice!("Ctrl+C received, shutting down (Ctrl+C again to exit at once)");
             break;
         }
         print_status(&bridge.status(), args.json);

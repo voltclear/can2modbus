@@ -109,6 +109,9 @@ fn start_heartbeat(bridge: Arc<Bridge>) -> HeartbeatState {
         }
     };
     let ws_url = ws.as_ref().map(WsServer::url);
+    if let Some(ws) = &ws {
+        ws.send_map_live(Arc::clone(&bridge));
+    }
     let addr_bridge = Arc::clone(&bridge);
     let (sender, sender_error) = match HeartbeatSender::start_with(
         config,

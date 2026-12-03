@@ -2,6 +2,7 @@ import "./styles.css";
 import { createBackend } from "./backend";
 import { startHeartbeatView } from "./heartbeats";
 import { configureLogging, createLogger, logUncaughtErrors } from "./log";
+import { ModbusMapView } from "./modbusmap";
 import type { Status } from "./types";
 
 const POLL_MS = 500;
@@ -87,7 +88,7 @@ function modbusHintText(modbus: ModbusInfo): string {
   return (
     `Connect a Modbus TCP client to ${target}, port ${port}. ` +
     "Input registers 0–1 (30001–30002, function 04) hold the heartbeat sequence number " +
-    "(32-bit, high word first)."
+    "(32-bit, high word first). The Modbus map tab lists the CAN signals in the other registers."
   );
 }
 
@@ -113,6 +114,19 @@ function render(status: Status): void {
   $<HTMLButtonElement>("stop").disabled = !running;
 }
 
+/** Shows the page named by the URL hash (`#status`, `#map`). */
+function showPage(): void {
+  const page = location.hash === "#map" ? "map" : "status";
+  for (const name of ["status", "map"]) {
+    $(`page-${name}`).hidden = name !== page;
+  }
+  for (const tab of document.querySelectorAll<HTMLAnchorElement>(".tab")) {
+    tab.classList.toggle("active", tab.dataset.page === page);
+  }
+  // The map's tables need more room.
+  document.querySelector(".app")!.classList.toggle("wide", page === "map");
+}
+
 function showError(err: unknown): void {
   log.error(err);
   const el = $("error");
@@ -122,6 +136,9 @@ function showError(err: unknown): void {
 
 async function main(): Promise<void> {
   logUncaughtErrors();
+  showPage();
+  window.addEventListener("hashchange", showPage);
+  const mapView = new ModbusMapView($("page-map"));
   const backend = await createBackend();
   configureLogging(await backend.logLevel(), backend.logMessage);
   const info = await backend.appInfo();
@@ -172,9 +189,13 @@ async function main(): Promise<void> {
   setInterval(poll, POLL_MS);
 
   modbusFromHeartbeat = backend.kind === "mock";
-  await startHeartbeatView(backend, (heartbeat, receivedAtMs) => {
-    lastHeartbeat = { modbusAddr: heartbeat.modbusAddr, receivedAtMs };
-  });
+  await startHeartbeatView(
+    backend,
+    (heartbeat, receivedAtMs) => {
+      lastHeartbeat = { modbusAddr: heartbeat.modbusAddr, receivedAtMs };
+    },
+    (msg) => mapView.onMessage(msg),
+  );
 }
 
 main().catch(showError);
