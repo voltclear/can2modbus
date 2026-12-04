@@ -6,6 +6,11 @@
 //! | `slcan`             | SLCAN, first CANable found      | Linux, macOS, Windows  |
 //! | `slcan:<port>`      | SLCAN on that serial port       | Linux, macOS, Windows  |
 //! | `sim`               | Simulated traffic, no hardware  | all                    |
+//! | `bms-sim`           | Simulated SimpBMS ([`sim::bms`])| all                    |
+//! | `inv-sim`           | Simulated DTI HV500 inverter    | all                    |
+//!
+//! `sim` sweeps every signal of the Modbus map compiled in through a range;
+//! `bms-sim` and `inv-sim` model a device instead (see [`sim`]).
 //!
 //! SLCAN ([`slcan`]) is the text protocol of CANable-style USB adapters (e.g.
 //! the MKS CANable 2.0 with its stock firmware), which show up as a serial
@@ -18,6 +23,7 @@
 //!
 //! Only classic CAN (up to 8 data bytes) is supported; see TODO.md for CAN FD.
 
+pub mod sim;
 pub mod slcan;
 #[cfg(target_os = "linux")]
 pub mod socketcan;
@@ -181,6 +187,15 @@ pub enum CanInterface {
     Slcan(Option<String>),
     /// Simulated traffic, for trying things out without hardware.
     Simulated,
+    /// A simulated SimpBMS ([`sim::bms`]).
+    BmsSim,
+    /// A simulated DTI HV500 motor inverter ([`sim::inverter`]).
+    InverterSim,
+}
+
+impl CanInterface {
+    /// Every `--can-interface` value that isn't a device name, for help texts.
+    pub const SIMULATORS: [&str; 3] = ["sim", "bms-sim", "inv-sim"];
 }
 
 impl FromStr for CanInterface {
@@ -191,6 +206,8 @@ impl FromStr for CanInterface {
         match s {
             "" => Err("the CAN interface is empty".into()),
             "sim" => Ok(Self::Simulated),
+            "bms-sim" => Ok(Self::BmsSim),
+            "inv-sim" => Ok(Self::InverterSim),
             "slcan" => Ok(Self::Slcan(None)),
             _ => match s.strip_prefix("slcan:") {
                 Some("") => Err("missing serial port after `slcan:`".into()),
@@ -212,6 +229,8 @@ impl fmt::Display for CanInterface {
             Self::Slcan(None) => f.write_str("slcan"),
             Self::Slcan(Some(port)) => write!(f, "slcan:{port}"),
             Self::Simulated => f.write_str("sim"),
+            Self::BmsSim => f.write_str("bms-sim"),
+            Self::InverterSim => f.write_str("inv-sim"),
         }
     }
 }
@@ -243,7 +262,41 @@ pub fn open(interface: &CanInterface, bitrate: Option<u32>) -> io::Result<Box<dy
                 .map_err(with_context)?,
         )),
         CanInterface::Simulated => Ok(Box::new(SimulatedBus::new())),
+        CanInterface::BmsSim => {
+            check_map_for_simulator(interface, "dbc/SimpBMS.csv");
+            #[cfg(can2modbus_dbc = "simp_bms")]
+            return Ok(Box::new(sim::ModelBus::new(sim::bms::Bms::new())));
+            #[cfg(not(can2modbus_dbc = "simp_bms"))]
+            return Err(missing_dbc(interface, "SimpBMS.dbc"));
+        }
+        CanInterface::InverterSim => {
+            check_map_for_simulator(interface, "dbc/inverter.csv");
+            #[cfg(can2modbus_dbc = "inverter")]
+            return Ok(Box::new(sim::ModelBus::new(sim::inverter::Inverter::new())));
+            #[cfg(not(can2modbus_dbc = "inverter"))]
+            return Err(missing_dbc(interface, "inverter.dbc"));
+        }
     }
+}
+
+/// A simulator sends the frames of one DBC file; with another map compiled in
+/// they show up nowhere, so say so.
+fn check_map_for_simulator(interface: &CanInterface, map: &str) {
+    if crate::MODBUS_MAP_FILE != map {
+        crate::warning!(
+            "{interface} simulates the device of {map}, but this build's Modbus map is {}: \
+             its frames won't show in the map (choose {map} at build time)",
+            crate::MODBUS_MAP_FILE
+        );
+    }
+}
+
+#[allow(dead_code)] // only when a simulator's DBC file is missing
+fn missing_dbc(interface: &CanInterface, dbc: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        format!("{interface}: this build has no dbc/{dbc} to simulate"),
+    )
 }
 
 /// Fake bus for `sim`. Receives:
@@ -375,6 +428,11 @@ mod tests {
     #[test]
     fn parse_interface() {
         assert_eq!("sim".parse(), Ok(CanInterface::Simulated));
+        assert_eq!("bms-sim".parse(), Ok(CanInterface::BmsSim));
+        assert_eq!("inv-sim".parse(), Ok(CanInterface::InverterSim));
+        for name in CanInterface::SIMULATORS {
+            assert_eq!(name.parse::<CanInterface>().unwrap().to_string(), name);
+        }
         assert_eq!("slcan".parse(), Ok(CanInterface::Slcan(None)));
         assert_eq!(
             "slcan:COM5".parse(),
@@ -414,6 +472,7 @@ mod tests {
 
     /// The generated DBC code accepts our frames.
     #[test]
+    #[cfg(can2modbus_dbc = "simp_bms")]
     fn decodes_with_generated_dbc_code() {
         use crate::can_messages::simp_bms::{Messages, SimpBmsLimits};
         let frame = CanFrame::new(

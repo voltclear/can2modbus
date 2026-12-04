@@ -2,7 +2,7 @@
 # Chooses the build-time options, then checks, generates, tests and builds:
 #
 #   1. CAN interface: the default the CLI and the app open (`--can-interface`
-#      still overrides it at run time).
+#      still overrides it at run time): a real adapter or a simulator.
 #   2. Modbus map: which dbc/<name>.csv (with its dbc/<name>.dbc) is compiled in.
 #
 # The choices are saved in build-options.env (not committed) and read by
@@ -34,7 +34,9 @@ usage() {
 Usage: scripts/build.sh [options]
 
   --can-interface IF   default CAN interface: can0 (SocketCAN, Linux), slcan
-                       (first CANable found), slcan:<port> or sim
+                       (first CANable found), slcan:<port>, or a simulator:
+                       sim (sweeps the map's signals), bms-sim (SimpBMS),
+                       inv-sim (DTI HV500 inverter)
   --modbus-map FILE    Modbus map in dbc/, e.g. SimpBMS.csv (the default), or none
   -y, --yes            don't ask: use the options given, else the saved ones
   --no-app             don't build the desktop app
@@ -107,11 +109,14 @@ choose_can_interface() {
     options+=(socketcan)
     labels+=("SocketCAN, e.g. can0")
   fi
-  options+=(slcan slcan-port sim)
-  labels+=("SLCAN: the first CANable adapter found" "SLCAN on a given serial port" "Simulated traffic (no hardware)")
+  options+=(slcan slcan-port sim bms-sim inv-sim)
+  labels+=("SLCAN: the first CANable adapter found" "SLCAN on a given serial port"
+    "Simulated traffic: every signal of the map sweeps through a range (no hardware)"
+    "Simulated SimpBMS (no hardware; use map SimpBMS.csv)"
+    "Simulated DTI HV500 inverter, obeys Modbus commands (no hardware; use map inverter.csv)")
   local kind
   case "$current" in
-    sim) kind=sim ;;
+    sim | bms-sim | inv-sim) kind="$current" ;;
     slcan) kind=slcan ;;
     slcan:*) kind=slcan-port ;;
     *) kind=socketcan ;;
@@ -135,7 +140,7 @@ choose_can_interface() {
   case "${options[$((choice - 1))]}" in
     socketcan)
       local name_default=can0
-      if [[ "$current" != slcan* && "$current" != sim ]]; then
+      if [[ "$current" != slcan* && "$current" != *sim ]]; then
         name_default="$current"
       fi
       ip -brief link show type can 2>/dev/null | awk '{print "  found: " $1 " (" $2 ")"}' || true
@@ -158,15 +163,23 @@ choose_can_interface() {
       done
       can_interface="slcan:$port"
       ;;
-    sim) can_interface=sim ;;
+    sim | bms-sim | inv-sim) can_interface="${options[$((choice - 1))]}" ;;
+  esac
+}
+
+# The map whose device a simulator simulates, if any.
+simulator_map() {
+  case "$1" in
+    bms-sim) echo SimpBMS.csv ;;
+    inv-sim) echo inverter.csv ;;
   esac
 }
 
 choose_modbus_map() {
-  local current="${saved_map:-}"
-  if [[ -z "$current" ]]; then
-    current="$DEFAULT_MAP"
-  fi
+  # A simulator's own map first, then the saved one, then the default.
+  local current
+  current="$(simulator_map "$can_interface")"
+  current="${current:-${saved_map:-$DEFAULT_MAP}}"
   echo
   echo "Modbus map (dbc/<name>.csv, checked against dbc/<name>.dbc)"
   local i default_choice=$((${#maps[@]} + 1))
@@ -221,15 +234,15 @@ fi
 # The same checks as build.rs, before saving, so a typo isn't offered as the
 # default next time.
 case "$can_interface" in
-  sim | slcan) ;;
+  sim | bms-sim | inv-sim | slcan) ;;
   slcan:) die "no serial port after slcan:" ;;
   slcan:*) ;;
   *)
     if [[ ! "$can_interface" =~ ^[A-Za-z0-9._-]{1,15}$ ]]; then
-      die "CAN interface '$can_interface': expected can0 etc., slcan, slcan:<port> or sim"
+      die "CAN interface '$can_interface': expected can0 etc., slcan, slcan:<port>, sim, bms-sim or inv-sim"
     fi
     if ! $is_linux; then
-      die "CAN interface '$can_interface': SocketCAN is only available on Linux; use slcan or sim"
+      die "CAN interface '$can_interface': SocketCAN is only available on Linux; use slcan or a simulator (sim, bms-sim, inv-sim)"
     fi
     ;;
 esac
@@ -277,6 +290,12 @@ if $build_app && $is_linux; then
       die "install the libraries above, or build without the app with --no-app"
     fi
   fi
+fi
+
+sim_map="$(simulator_map "$can_interface")"
+if [[ -n "$sim_map" && "$modbus_map" != "$sim_map" ]]; then
+  echo
+  echo "warning: $can_interface simulates the device of $sim_map; with $modbus_map its frames won't show in the Modbus map"
 fi
 
 echo

@@ -33,8 +33,10 @@ struct Args {
     /// CAN interface: a SocketCAN interface such as can0 (Linux only),
     /// `slcan` (the CANable adapter plugged in), `slcan:<serial port>`
     /// (e.g. slcan:COM5, slcan:/dev/cu.usbmodem1101, slcan:/dev/ttyACM0),
-    /// or `sim` (simulated traffic). The default is chosen at build time
-    /// (scripts/build.sh or scripts/build.ps1)
+    /// or a simulator: `sim` (every mapped signal sweeps through a range),
+    /// `bms-sim` (a SimpBMS), `inv-sim` (a DTI HV500 inverter that obeys the
+    /// Modbus commands). The default is chosen at build time (scripts/build.sh
+    /// or scripts/build.ps1)
     #[arg(long, value_name = "IF", env = CAN_INTERFACE_ENV, default_value = can::DEFAULT_INTERFACE)]
     can_interface: CanInterface,
 

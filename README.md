@@ -34,6 +34,7 @@ cargo run -- --help
 cargo run -- --can-interface can0 --modbus-bind 0.0.0.0:502   # serve the network on the standard port
 cargo run -- --can-interface slcan:COM5 --can-bitrate 250000
 cargo run -- --can-interface sim          # simulated CAN traffic, no hardware
+cargo run -- --can-interface inv-sim      # a simulated HV500 inverter (map inverter.csv)
 cargo run -- --json --duration-secs 5     # JSON status lines, exit after 5s
 ```
 
@@ -52,7 +53,9 @@ The default interface is chosen at build time (see
 | `can0`, `vcan0`, … | SocketCAN | Linux (default unless chosen otherwise: `can0`) |
 | `slcan` | SLCAN, the one CANable adapter plugged in | Linux, macOS, Windows (default on macOS/Windows unless chosen otherwise) |
 | `slcan:<port>` | SLCAN on that serial port | Linux, macOS, Windows |
-| `sim` | simulated frames (ID 0x7FF every 50 ms) | all |
+| `sim` | simulated traffic: every signal of the map sweeps through a range | all |
+| `bms-sim` | a simulated SimpBMS (map `SimpBMS.csv`) | all |
+| `inv-sim` | a simulated DTI HV500 inverter that obeys Modbus commands (map `inverter.csv`) | all |
 
 **SocketCAN** is for Linux, including the embedded target. The interface must
 already be configured and up; this program doesn't change its bitrate:
@@ -77,6 +80,43 @@ cargo run -- --can-interface slcan:/dev/ttyACM0       # Linux
 
 The desktop app takes the same `--can-interface` / `--can-bitrate` options and
 environment variables, e.g. `CAN2MODBUS_CAN_INTERFACE=sim npm run app:dev`.
+
+### Simulators
+
+Three interfaces need no hardware (`crates/can2modbus-core/src/can/sim/`):
+
+- **`sim`** works with any map: every mapped signal sweeps slowly up and down
+  through its `sim` range (see [Modbus map](#modbus-map)), plus a counter
+  frame (ID 0x7FF) every 50 ms. Values don't depend on each other.
+- **`bms-sim`** is a SimpBMS on a 16-cell LFP pack (51.2 V, 100 Ah). It drives
+  (discharges with a varying load) down to 20 % state of charge, then charges
+  up to 95 %, and again; the charge runs 60 times faster than real time, so a
+  cycle takes a few minutes. Cell voltages, pack voltage, current,
+  temperatures and limits move together. Build with the `SimpBMS.csv` map.
+- **`inv-sim`** is a DTI HV500 motor inverter on a 380 V battery. It sends
+  its status every 100 ms and obeys the commands written to the holding
+  registers and coils of the `inverter.csv` map, as the real one does:
+
+  | To | Write |
+  |---|---|
+  | allow driving | holding register 0 = 1 |
+  | run on a current, e.g. 50 A | holding register 1 = 500 (0.1 A) |
+  | hold a speed, e.g. 12000 ERPM | holding registers 3-4 = 0, 12000 |
+  | brake, e.g. 30 A | holding register 2 = 300 |
+  | switch digital output 1 on | coil 0 = 1 |
+
+  One control command is followed (current, brake, speed, position, relative
+  current): the one written last. The bridge keeps repeating every command a
+  client ever wrote, so unchanged repeats of the others don't take over (a
+  real HV500 would follow whichever frame came last). The maximum AC/DC
+  currents (holding registers 8-11) limit the current, and commands lapse
+  after 1 s without one (the bridge repeats a written command every 100 ms). The motor accelerates with the current and coasts down
+  without it; DC current, battery voltage sag, duty cycle, temperatures and
+  the limit flags follow. Above 80 °C the inverter derates, above 100 °C it
+  stops with a fault until it cools down.
+
+`bms-sim` and `inv-sim` send the frames of their own DBC file, so build with
+the matching map; with another map the program warns at startup.
 
 ## Modbus server
 

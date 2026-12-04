@@ -19,6 +19,9 @@ value names on 1-bit signals. The build prints a warning for each change
 ([BUILD.md](../BUILD.md#can-messages-from-dbc-files)).
 
 Every map has a `sim` column with realistic values for `--can-interface sim`.
+Two devices also have a simulator that models them (`--can-interface bms-sim`
+for SimpBMS, `inv-sim` for the HV500; see the
+[README](../README.md#simulators)).
 Input registers 0-1 are always the heartbeat sequence number. 32-bit values
 are high word first.
 

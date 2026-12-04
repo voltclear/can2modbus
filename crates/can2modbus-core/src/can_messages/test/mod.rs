@@ -12,5 +12,7 @@
 //! Add one file per DBC file whose values matter, ideally with frames captured
 //! from the real device, and declare it below.
 
+#[cfg(can2modbus_dbc = "inverter")]
 mod dbc_inverter;
+#[cfg(can2modbus_dbc = "simp_bms")]
 mod dbc_simp_bms;

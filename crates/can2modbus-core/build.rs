@@ -139,6 +139,12 @@ fn generate_dbc_code(manifest_dir: &Path, options: &BuildOptions) -> Result<(), 
         }
     }
     write_if_changed(&out_dir.join("mod.rs"), &mod_rs)?;
+    // `cfg(can2modbus_dbc = "inverter")` etc.: code that uses one DBC module
+    // (the simulators, hand-written tests) compiles only if its file exists.
+    println!("cargo::rustc-check-cfg=cfg(can2modbus_dbc, values(any()))");
+    for module in &modules {
+        println!("cargo:rustc-cfg=can2modbus_dbc=\"{module}\"");
+    }
 
     let map_dir = manifest_dir.join("src/modbus_map/generated");
     println!("cargo:rerun-if-changed={}", map_dir.display());
@@ -169,7 +175,8 @@ const DEFAULT_MODBUS_MAP: &str = "SimpBMS.csv";
 ///
 /// - `CAN_INTERFACE`: the default CAN interface (`--can-interface` still
 ///   overrides it at run time): `can0` etc. (SocketCAN, Linux), `slcan`,
-///   `slcan:<port>` or `sim`. Only passed on to the crate.
+///   `slcan:<port>`, or a simulator: `sim`, `bms-sim`, `inv-sim`. Only passed
+///   on to the crate.
 /// - `MODBUS_MAP`: the map file below.
 struct BuildOptions {
     /// Modbus map file in `dbc/`, e.g. `SimpBMS.csv`; `None` = no Modbus map.
@@ -293,7 +300,7 @@ fn map_files(dbc_dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
 
 /// Same forms as `CanInterface::from_str`; SocketCAN only for Linux targets.
 fn check_can_interface(value: &str, target_os: &str) -> Result<(), String> {
-    if value == "sim" || value == "slcan" {
+    if ["sim", "bms-sim", "inv-sim", "slcan"].contains(&value) {
         return Ok(());
     }
     if let Some(port) = value.strip_prefix("slcan:") {
@@ -309,12 +316,12 @@ fn check_can_interface(value: &str, target_os: &str) -> Result<(), String> {
             .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
     if !valid_name {
         return Err(
-            "expected a SocketCAN interface such as can0, slcan, slcan:<port> or sim".into(),
+            "expected a SocketCAN interface such as can0, slcan, slcan:<port>, sim, bms-sim or inv-sim".into(),
         );
     }
     if target_os != "linux" {
         return Err(format!(
-            "SocketCAN is only available on Linux, not {target_os}; use slcan or sim"
+            "SocketCAN is only available on Linux, not {target_os}; use slcan or a simulator (sim, bms-sim, inv-sim)"
         ));
     }
     Ok(())

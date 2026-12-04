@@ -20,7 +20,8 @@ Same as scripts/build.sh on Linux and macOS.
 
 .PARAMETER CanInterface
 Default CAN interface: slcan (first CANable found), slcan:<port> (e.g.
-slcan:COM5) or sim. SocketCAN (can0) is Linux only.
+slcan:COM5), or a simulator: sim (sweeps the map's signals), bms-sim
+(SimpBMS), inv-sim (DTI HV500 inverter). SocketCAN (can0) is Linux only.
 
 .PARAMETER ModbusMap
 Modbus map in dbc\, e.g. SimpBMS.csv (the default), or none.
@@ -129,10 +130,15 @@ function Select-CanInterface {
         $options += "socketcan"
         $labels += "SocketCAN, e.g. can0"
     }
-    $options += "slcan", "slcan-port", "sim"
-    $labels += "SLCAN: the first CANable adapter found", "SLCAN on a given serial port (COM port)", "Simulated traffic (no hardware)"
+    $options += "slcan", "slcan-port", "sim", "bms-sim", "inv-sim"
+    $labels += "SLCAN: the first CANable adapter found", "SLCAN on a given serial port (COM port)",
+        "Simulated traffic: every signal of the map sweeps through a range (no hardware)",
+        "Simulated SimpBMS (no hardware; use map SimpBMS.csv)",
+        "Simulated DTI HV500 inverter, obeys Modbus commands (no hardware; use map inverter.csv)"
     $kind = switch -Wildcard ($current) {
         "sim" { "sim" }
+        "bms-sim" { "bms-sim" }
+        "inv-sim" { "inv-sim" }
         "slcan" { "slcan" }
         "slcan:*" { "slcan-port" }
         default { "socketcan" }
@@ -171,13 +177,27 @@ function Select-CanInterface {
             return "slcan:$port"
         }
         default {
-            return "sim"
+            # sim, bms-sim, inv-sim
+            return $options[$choice - 1]
         }
     }
 }
 
+# The map whose device a simulator simulates, if any.
+function Get-SimulatorMap([string]$Interface) {
+    switch ($Interface) {
+        "bms-sim" { return "SimpBMS.csv" }
+        "inv-sim" { return "inverter.csv" }
+    }
+    return ""
+}
+
 function Select-ModbusMap {
-    $current = if ($savedMap) { $savedMap -replace '^dbc[\\/]', '' } else { $DefaultMap }
+    # A simulator's own map first, then the saved one, then the default.
+    $current = Get-SimulatorMap $CanInterface
+    if (-not $current) {
+        $current = if ($savedMap) { $savedMap -replace '^dbc[\\/]', '' } else { $DefaultMap }
+    }
     if ($current -ne "none" -and -not $current.EndsWith(".csv")) {
         $current = "$current.csv"
     }
@@ -230,12 +250,12 @@ if (-not $ModbusMap) {
 if ($CanInterface -eq "slcan:") {
     Fail "no serial port after slcan:"
 }
-if ($CanInterface -notin @("sim", "slcan") -and $CanInterface -notlike "slcan:*") {
+if ($CanInterface -notin @("sim", "bms-sim", "inv-sim", "slcan") -and $CanInterface -notlike "slcan:*") {
     if ($CanInterface -notmatch '^[A-Za-z0-9._-]{1,15}$') {
-        Fail "CAN interface '$CanInterface': expected slcan, slcan:<port> (e.g. slcan:COM5), sim, or can0 etc. on Linux"
+        Fail "CAN interface '$CanInterface': expected slcan, slcan:<port> (e.g. slcan:COM5), sim, bms-sim, inv-sim, or can0 etc. on Linux"
     }
     if (-not $onLinux) {
-        Fail "CAN interface '$CanInterface': SocketCAN is only available on Linux; use slcan or sim"
+        Fail "CAN interface '$CanInterface': SocketCAN is only available on Linux; use slcan or a simulator (sim, bms-sim, inv-sim)"
     }
 }
 $ModbusMap = $ModbusMap -replace '^dbc[\\/]', ''
@@ -244,6 +264,12 @@ if ($ModbusMap -ne "none" -and -not $ModbusMap.EndsWith(".csv")) {
 }
 if ($ModbusMap -ne "none" -and $maps -notcontains $ModbusMap) {
     Fail "Modbus map '$ModbusMap': no dbc\$ModbusMap with a DBC file next to it (choose from: $($maps -join ', '), none)"
+}
+
+$simMap = Get-SimulatorMap $CanInterface
+if ($simMap -and $ModbusMap -ne $simMap) {
+    Write-Host ""
+    Write-Host "warning: $CanInterface simulates the device of $simMap; with $ModbusMap its frames won't show in the Modbus map" -ForegroundColor Yellow
 }
 
 $buildApp = -not $NoApp

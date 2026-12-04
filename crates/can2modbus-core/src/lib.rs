@@ -48,8 +48,8 @@ pub const MODBUS_MAP_FILE: &str = env!("CAN2MODBUS_MODBUS_MAP_FILE");
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BridgeConfig {
-    /// CAN interface: `can0` (Linux SocketCAN), `slcan`, `slcan:<port>` or
-    /// `sim` (see [`can`]).
+    /// CAN interface: `can0` (Linux SocketCAN), `slcan`, `slcan:<port>`, or a
+    /// simulator: `sim`, `bms-sim`, `inv-sim` (see [`can`]).
     #[serde(serialize_with = "serialize_display")]
     pub can_interface: CanInterface,
     /// Bus bitrate in bit/s for SLCAN; `None` for the default

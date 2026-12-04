@@ -5,7 +5,7 @@ import type { LogLevel } from "./log";
 export type BridgeState = "running" | "stopped";
 
 export interface BridgeConfig {
-  /** `can0`, `slcan`, `slcan:<port>` or `sim`. */
+  /** `can0`, `slcan`, `slcan:<port>`, or a simulator: `sim`, `bms-sim`, `inv-sim`. */
   canInterface: string;
   /** SLCAN bitrate in bit/s; `null` for the default (500000). */
   canBitrate: number | null;
