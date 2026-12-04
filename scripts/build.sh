@@ -91,6 +91,23 @@ for csv in dbc/*.csv; do
   fi
 done
 
+# Every DBC file needs its Modbus map file (dbc/<name>.csv), even if another
+# map is chosen: stop here rather than leave it out without a word.
+missing_maps=()
+for dbc in dbc/*.dbc; do
+  if [[ -f "$dbc" && ! -f "${dbc%.dbc}.csv" ]]; then
+    missing_maps+=("${dbc%.dbc}.csv")
+  fi
+done
+if [[ ${#missing_maps[@]} -gt 0 ]]; then
+  echo "notice: Modbus map file does not exist:" >&2
+  for csv in "${missing_maps[@]}"; do
+    echo "  $csv (for ${csv%.csv}.dbc)" >&2
+  done
+  echo "Write it (format: README.md \"Modbus map\"; examples: the other dbc/*.csv), then run scripts/build.sh again." >&2
+  exit 1
+fi
+
 # --- questions ---------------------------------------------------------------
 
 # Asks `$1`; prints the answer, or `$2` if the answer is empty.

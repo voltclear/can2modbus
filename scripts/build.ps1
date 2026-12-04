@@ -118,6 +118,21 @@ $maps = @(Get-ChildItem -Path "dbc" -Filter "*.csv" -File |
     Sort-Object Name |
     ForEach-Object { $_.Name })
 
+# Every DBC file needs its Modbus map file (dbc\<name>.csv), even if another
+# map is chosen: stop here rather than leave it out without a word.
+$missingMaps = @(Get-ChildItem -Path "dbc" -Filter "*.dbc" -File |
+    Where-Object { -not (Test-Path ([IO.Path]::ChangeExtension($_.FullName, ".csv"))) } |
+    Sort-Object Name |
+    ForEach-Object { "dbc\$([IO.Path]::ChangeExtension($_.Name, '.csv'))" })
+if ($missingMaps.Count -gt 0) {
+    Write-Host "notice: Modbus map file does not exist:" -ForegroundColor Yellow
+    foreach ($csv in $missingMaps) {
+        Write-Host "  $csv (for $([IO.Path]::ChangeExtension($csv, '.dbc')))"
+    }
+    Write-Host "Write it (format: README.md `"Modbus map`"; examples: the other dbc\*.csv), then run scripts\build.ps1 again."
+    exit 1
+}
+
 # --- questions ---------------------------------------------------------------
 
 function Select-CanInterface {

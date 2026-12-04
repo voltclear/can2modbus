@@ -20,6 +20,9 @@ Two options are chosen at build time and compiled in:
 - **Modbus map**: which `dbc/<name>.csv` (with its `dbc/<name>.dbc`) is served
   over Modbus, or `none` for the heartbeat registers only.
 
+Every `dbc/<name>.dbc` needs its map file `dbc/<name>.csv`: if one is
+missing, the scripts stop before asking anything, with a notice naming it
+(write it first, see the [README](README.md#modbus-map)).
 `scripts/build.sh` (Linux, macOS) and `scripts/build.ps1` (Windows) ask for
 both, offering the serial ports and map files found, save the answers in
 `build-options.env` (not committed; the next run offers them as defaults), and
