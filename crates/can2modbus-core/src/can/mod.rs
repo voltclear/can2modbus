@@ -14,7 +14,7 @@
 //!
 //! Frames are [`CanFrame`]s, which implement [`embedded_can::Frame`], so they
 //! can be passed straight to the code generated from the DBC files, e.g.
-//! `can_messages::example::Messages::from_can_message(frame.id(), frame.data())`.
+//! `can_messages::simp_bms::Messages::from_can_message(frame.id(), frame.data())`.
 //!
 //! Only classic CAN (up to 8 data bytes) is supported; see TODO.md for CAN FD.
 
@@ -415,10 +415,13 @@ mod tests {
     /// The generated DBC code accepts our frames.
     #[test]
     fn decodes_with_generated_dbc_code() {
-        use crate::can_messages::example::{BmsLimits, Messages};
-        let frame =
-            CanFrame::new(BmsLimits::MESSAGE_ID, &[0xC0, 0x0F, 0xE2, 0x04, 0, 0, 0, 0]).unwrap();
+        use crate::can_messages::simp_bms::{Messages, SimpBmsLimits};
+        let frame = CanFrame::new(
+            SimpBmsLimits::MESSAGE_ID,
+            &[0x38, 0x02, 0xF4, 0x01, 0, 0, 0, 0],
+        )
+        .unwrap();
         let decoded = Messages::from_can_message(frame.id(), frame.data()).unwrap();
-        assert!(matches!(decoded, Messages::BmsLimits(_)));
+        assert!(matches!(decoded, Messages::SimpBmsLimits(_)));
     }
 }

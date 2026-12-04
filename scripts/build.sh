@@ -15,12 +15,14 @@
 #   - build the desktop app (Tauri), unless --no-app.
 #
 # Usage: scripts/build.sh                     # asks
-#        scripts/build.sh --can-interface sim --modbus-map example.csv --yes
+#        scripts/build.sh --can-interface sim --modbus-map inverter.csv --yes
 # Same as scripts/build.ps1 on Windows.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 OPTIONS_FILE=build-options.env
+# The Modbus map when none is saved (as in build.rs).
+DEFAULT_MAP=SimpBMS.csv
 
 die() {
   echo "error: $*" >&2
@@ -33,7 +35,7 @@ Usage: scripts/build.sh [options]
 
   --can-interface IF   default CAN interface: can0 (SocketCAN, Linux), slcan
                        (first CANable found), slcan:<port> or sim
-  --modbus-map FILE    Modbus map in dbc/, e.g. example.csv, or none
+  --modbus-map FILE    Modbus map in dbc/, e.g. SimpBMS.csv (the default), or none
   -y, --yes            don't ask: use the options given, else the saved ones
   --no-app             don't build the desktop app
   -h, --help           this help
@@ -162,15 +164,16 @@ choose_can_interface() {
 
 choose_modbus_map() {
   local current="${saved_map:-}"
-  if [[ -z "$current" && ${#maps[@]} -ge 1 ]]; then
-    current="${maps[0]}"
+  if [[ -z "$current" ]]; then
+    current="$DEFAULT_MAP"
   fi
   echo
   echo "Modbus map (dbc/<name>.csv, checked against dbc/<name>.dbc)"
   local i default_choice=$((${#maps[@]} + 1))
   for i in "${!maps[@]}"; do
     local rows
-    rows=$(($(grep -cv '^[[:space:]]*$' "dbc/${maps[$i]}") - 1))
+    # Rows that aren't blank or # comments, less the header.
+    rows=$(($(grep -cvE '^[[:space:]]*(#|$)' "dbc/${maps[$i]}") - 1))
     echo "  $((i + 1))) ${maps[$i]} ($rows signals)"
     if [[ "${maps[$i]}" == "${current#dbc/}" || "${maps[$i]}" == "${current#dbc/}.csv" ]]; then
       default_choice=$((i + 1))
@@ -208,6 +211,8 @@ if [[ -z "$modbus_map" ]]; then
     modbus_map="${maps[0]}"
   elif [[ ${#maps[@]} -eq 0 ]]; then
     modbus_map=none
+  elif [[ " ${maps[*]} " == *" $DEFAULT_MAP "* ]]; then
+    modbus_map="$DEFAULT_MAP"
   else
     die "several Modbus maps (${maps[*]}): choose one with --modbus-map"
   fi

@@ -12,4 +12,5 @@
 //! Add one file per DBC file whose values matter, ideally with frames captured
 //! from the real device, and declare it below.
 
-mod dbc_example;
+mod dbc_inverter;
+mod dbc_simp_bms;

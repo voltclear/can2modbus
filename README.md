@@ -103,18 +103,20 @@ allow the program through the firewall when listening on the network).
 
 Which DBC signals the Modbus server serves, and where, is defined per DBC
 file in a **map file** with the same name and the extension `.csv`, in the same
-directory: `dbc/example.csv` maps signals of `dbc/example.dbc`. Only the
+directory: `dbc/SimpBMS.csv` maps signals of `dbc/SimpBMS.dbc`. Only the
 signals listed are mapped. One map file is compiled in, chosen at build time
 (see [Building](BUILD.md#build-options-can-interface-and-modbus-map)); only that one is
-checked. A map file without a DBC file fails the build.
+checked. A map file without a DBC file fails the build. The bundled DBC files,
+where they come from and the register layout of each map are listed in
+[dbc/RESOURCE.md](dbc/RESOURCE.md).
 
 ```csv
-table,address,signal,type,scale,word_order,description
-INPUT_REGISTER,2,BMS.PackVoltage,u16,10,,Pack voltage in 0.1 V
-INPUT_REGISTER,7,BMS.MaxChargeVoltage,f32,,,Maximum charge voltage in V
-INPUT_STATUS,0,CHARGER.Enable,,,,Charger enable as last seen on the bus
-COIL,0,CHARGER.Enable,,,,Write 1 to enable the charger
-HOLDING_REGISTER,0,CHARGER.RequestedVoltage,u16,10,,Requested voltage in 0.1 V
+table,address,signal,type,scale,word_order,description,sim
+INPUT_REGISTER,2,Vector__XXX.SOC,u16,,,State of charge in %,20..95
+INPUT_REGISTER,4,Vector__XXX.Voltage,u32,100,,Pack voltage in 0.01 V,48..54
+INPUT_STATUS,0,HV500_controller.Digital_input_1,,,,Digital input 1,1
+HOLDING_REGISTER,1,HV500_commands.CMD_TargetAcCurrent,i16,10,,Target AC current in 0.1 A,
+COIL,0,HV500_commands.CMD_SetDigOutput1,,,,Write 1 to switch digital output 1 on,
 ```
 
 Lines starting with `#` are comments; fields containing commas are quoted.
@@ -128,6 +130,7 @@ Lines starting with `#` are comments; fields containing commas are quoted.
 | `scale` | no | Register = physical value × scale, rounded; default 1. `raw` = the raw CAN value |
 | `word_order` | no | For 32-bit types: `high_first` (default) or `low_first` |
 | `description` | no | Shown in the app; defaults to the DBC comment |
+| `sim` | no | For `--can-interface sim`: a physical value (`56.8`) or range (`20..95`) the signal sweeps through. Default: the DBC range, which is often too wide to look real (or unset, e.g. `[0\|0]`) |
 
 **Direction.** Input registers and input statuses are read-only: received CAN
 frames update them. Holding registers and coils are read/write: they show the
@@ -148,7 +151,10 @@ its direction of data flow (CAN → Modbus for read-only, CAN ⇄ Modbus for
 read/write), and every register with its signal (click it for the description,
 encoding and CAN details), measured update rate, value and unit.
 With `--can-interface sim`, the mapped messages are simulated at their cycle time,
-so this works without hardware.
+so this works without hardware: each signal sweeps slowly up and down through
+its `sim` range (else its DBC range), and signals with value names cycle
+through them. The bundled maps set realistic `sim` values (e.g. SOC 20–95 %,
+cell voltages around 3.3 V).
 
 ## Heartbeat
 
@@ -180,7 +186,7 @@ Rust service ──────┤                                         clien
 - **WebSocket** (`crates/can2modbus-core/src/ws.rs`) pushes the same packets
   straight to the UI, because browsers can't receive UDP multicast. The UI
   decodes them and shows them with the time it received them. The CLI serves
-  it on `127.0.0.1:61149` (`--ws-bind` to change, `--no-ws` to disable); the
+  it on `127.0.0.1:31149` (`--ws-bind` to change, `--no-ws` to disable); the
   desktop app on a free loopback port it passes to its frontend. There is no
   authentication, so keep it on a loopback address.
 

@@ -85,6 +85,7 @@ fn generate_dbc_code(manifest_dir: &Path, options: &BuildOptions) -> Result<(), 
             Ok(text) => text,
             Err(e) => e.into_bytes().iter().map(|&b| char::from(b)).collect(),
         };
+        let content = sanitize_dbc(&file_name, &content);
 
         let code = dbc_codegen::Config::builder()
             .dbc_name(&file_name)
@@ -161,6 +162,8 @@ const OPTIONS_FILE: &str = "build-options.env";
 /// Environment variables that override the file, e.g. for CI.
 const CAN_INTERFACE_ENV: &str = "CAN2MODBUS_BUILD_CAN_INTERFACE";
 const MODBUS_MAP_ENV: &str = "CAN2MODBUS_BUILD_MODBUS_MAP";
+/// The Modbus map when none is chosen and `dbc/` has several.
+const DEFAULT_MODBUS_MAP: &str = "SimpBMS.csv";
 
 /// Choices made at build time, compiled into the binaries.
 ///
@@ -169,14 +172,14 @@ const MODBUS_MAP_ENV: &str = "CAN2MODBUS_BUILD_MODBUS_MAP";
 ///   `slcan:<port>` or `sim`. Only passed on to the crate.
 /// - `MODBUS_MAP`: the map file below.
 struct BuildOptions {
-    /// Modbus map file in `dbc/`, e.g. `example.csv`; `None` = no Modbus map.
+    /// Modbus map file in `dbc/`, e.g. `SimpBMS.csv`; `None` = no Modbus map.
     modbus_map: Option<String>,
 }
 
 impl BuildOptions {
     /// From the environment, else `build-options.env`, else the defaults:
     /// `can0` on Linux and `slcan` elsewhere; the map file if `dbc/` has only
-    /// one. Sets `CAN2MODBUS_DEFAULT_CAN_INTERFACE` and
+    /// one, else `DEFAULT_MODBUS_MAP`. Sets `CAN2MODBUS_DEFAULT_CAN_INTERFACE` and
     /// `CAN2MODBUS_MODBUS_MAP_FILE` for the crate.
     fn read(root: &Path) -> Result<Self, Box<dyn Error>> {
         let path = root.join(OPTIONS_FILE);
@@ -226,7 +229,7 @@ impl BuildOptions {
         let modbus_map = match get(MODBUS_MAP_ENV, "MODBUS_MAP") {
             Some((v, _)) if v == "none" => None,
             Some((v, source)) => {
-                // Accept `example`, `example.csv` and `dbc/example.csv`.
+                // Accept `SimpBMS`, `SimpBMS.csv` and `dbc/SimpBMS.csv`.
                 let name = v.trim_start_matches("dbc/").trim_start_matches("dbc\\");
                 let name = if name.ends_with(".csv") {
                     name.to_string()
@@ -244,6 +247,9 @@ impl BuildOptions {
                 Some(name)
             }
             None if maps.len() <= 1 => maps.first().cloned(),
+            None if maps.iter().any(|m| m == DEFAULT_MODBUS_MAP) => {
+                Some(DEFAULT_MODBUS_MAP.to_string())
+            }
             None => {
                 return Err(format!(
                     "several Modbus map files ({}): choose one with scripts/build.sh or \
@@ -255,11 +261,12 @@ impl BuildOptions {
         };
 
         println!("cargo:rustc-env=CAN2MODBUS_DEFAULT_CAN_INTERFACE={can_interface}");
-        // The Modbus map unit tests are written for dbc/example.csv.
-        println!("cargo::rustc-check-cfg=cfg(can2modbus_example_map)");
-        if modbus_map.as_deref() == Some("example.csv") {
-            println!("cargo:rustc-cfg=can2modbus_example_map");
-        }
+        // `cfg(can2modbus_map = "inverter")` etc.: tests written for one map.
+        println!("cargo::rustc-check-cfg=cfg(can2modbus_map, values(any()))");
+        let stem = modbus_map
+            .as_deref()
+            .map_or("none", |m| m.trim_end_matches(".csv"));
+        println!("cargo:rustc-cfg=can2modbus_map=\"{stem}\"");
         println!(
             "cargo:rustc-env=CAN2MODBUS_MODBUS_MAP_FILE={}",
             modbus_map
@@ -313,6 +320,123 @@ fn check_can_interface(value: &str, target_os: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Works around DBC contents that dbc-codegen turns into Rust that doesn't
+/// compile, and says what it changed (cargo warnings):
+///
+/// - an unset range, `[0|0]`, which dbc-codegen's setters take literally (only
+///   0 is accepted): set to what the signal can hold;
+/// - a range that doesn't fit a signal with an integer factor and offset
+///   (whose Rust type is an integer), e.g. `[0|2.55]` (generated as `2.55_u8`)
+///   or `[0|65535]` on an 8-bit signal: rounded outwards, then limited to
+///   what the signal can hold;
+/// - value names (`VAL_`) on 1-bit signals (generated as a `bool` enum that
+///   is matched against integers): removed.
+///
+/// The map checks (build/modbus_map.rs) see the same changed text.
+fn sanitize_dbc(file_name: &str, content: &str) -> String {
+    let mut message_id = String::new();
+    let mut one_bit = BTreeSet::new();
+    let mut ranges = Vec::new();
+    let mut values = BTreeSet::new();
+    let mut out = String::with_capacity(content.len());
+    for line in content.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("BO_ ") {
+            message_id = rest
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_string();
+        } else if let Some(rest) = trimmed.strip_prefix("SG_ ") {
+            // SG_ <name> [mux] : <start>|<len>@<order><sign> (<factor>,<offset>) [<min>|<max>] ...
+            let name = rest.split_whitespace().next().unwrap_or_default();
+            let layout = rest.split(':').nth(1).unwrap_or_default().trim_start();
+            let len = layout.split(['|', '@']).nth(1).unwrap_or_default();
+            if len == "1" {
+                one_bit.insert((message_id.clone(), name.to_string()));
+            }
+            // `@1+`: byte order 1, unsigned (+) or signed (-).
+            let signed = layout
+                .split('@')
+                .nth(1)
+                .is_some_and(|order| order.get(1..2) == Some("-"));
+            let factor_offset = rest.split_once('(').and_then(|(_, r)| r.split_once(')'));
+            let range = rest.split_once('[').and_then(|(_, r)| r.split_once(']'));
+            if let (Some((fo, _)), Some((range, _)), Ok(len)) =
+                (factor_offset, range, len.parse::<i32>())
+            {
+                if let Some(fixed) = signal_range(fo, range, len, signed) {
+                    ranges.push(format!("{name} [{range}] -> [{fixed}]"));
+                    out.push_str(&line.replacen(&format!("[{range}]"), &format!("[{fixed}]"), 1));
+                    continue;
+                }
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("VAL_ ") {
+            let mut words = rest.split_whitespace();
+            let (id, signal) = (
+                words.next().unwrap_or_default(),
+                words.next().unwrap_or_default(),
+            );
+            if one_bit.contains(&(id.to_string(), signal.to_string())) {
+                values.insert(signal.to_string());
+                continue;
+            }
+        }
+        out.push_str(line);
+    }
+    if !ranges.is_empty() {
+        println!(
+            "cargo:warning=dbc/{file_name}: changed signal ranges for dbc-codegen (unset, or more than the signal can hold): {}",
+            ranges.join(", ")
+        );
+    }
+    if !values.is_empty() {
+        println!(
+            "cargo:warning=dbc/{file_name}: ignored value names of 1-bit signals (dbc-codegen can't use them): {}",
+            values.into_iter().collect::<Vec<_>>().join(", ")
+        );
+    }
+    out
+}
+
+/// The fixed range `min|max` of a signal (`factor_offset` is `factor,offset`),
+/// or None if `range` is fine: an unset range (`0|0`) becomes what the signal
+/// can hold; so does a range an integer signal (integer factor and offset)
+/// can't hold.
+fn signal_range(factor_offset: &str, range: &str, len: i32, signed: bool) -> Option<String> {
+    let number = |text: &str| text.trim().parse::<f64>().ok();
+    let (min, max) = range.split_once('|')?;
+    let (min, max) = (number(min)?, number(max)?);
+    let (factor_text, offset_text) = factor_offset.split_once(',')?;
+    let (factor, offset) = (number(factor_text)?, number(offset_text)?);
+    if !(1..=64).contains(&len) || factor == 0.0 {
+        return None;
+    }
+    let (raw_min, raw_max) = if signed {
+        (-(2f64.powi(len - 1)), 2f64.powi(len - 1) - 1.0)
+    } else {
+        (0.0, 2f64.powi(len) - 1.0)
+    };
+    let (a, b) = (raw_min * factor + offset, raw_max * factor + offset);
+    // Rounded to 9 decimals: 0.01 * 65535 is 655.35, not 655.3500000000001.
+    let round = |v: f64| (v * 1e9).round() / 1e9;
+    let (lowest, highest) = (round(a.min(b)), round(a.max(b)));
+    // `[0|0]` means "no range" in DBC files, but dbc-codegen's setters reject
+    // anything but 0.
+    if (min, max) == (0.0, 0.0) {
+        return Some(format!("{lowest}|{highest}"));
+    }
+    if factor.fract() != 0.0 || offset.fract() != 0.0 {
+        return None;
+    }
+    let fixed_min = min.floor().clamp(lowest, highest);
+    let fixed_max = max.ceil().clamp(lowest, highest);
+    if (fixed_min, fixed_max) == (min, max) {
+        return None;
+    }
+    Some(format!("{fixed_min}|{fixed_max}"))
+}
+
 /// Message type names in the generated code, read from the variants of its
 /// `pub enum Messages { Name(Name), ... }`.
 fn message_types(code: &str) -> Vec<String> {
@@ -361,6 +485,7 @@ fn {test_name}_round_trip() {{
         assert_eq!(msg.data(), &payload[..]);
         match Messages::from_can_message({message}::MESSAGE_ID, &payload) {{
             Ok(Messages::{message}(decoded)) => assert_eq!(decoded.raw(), &payload),
+            #[allow(unreachable_patterns)] // a DBC file with one message
             Ok(other) => panic!("{message}::MESSAGE_ID decoded as {{other:?}}"),
             Err(e) => panic!("{message} did not decode: {{e:?}}"),
         }}

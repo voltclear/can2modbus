@@ -14,7 +14,9 @@ fn write_if_changed(path: &Path, content: &str) -> std::io::Result<()> {
     std::fs::write(path, content)
 }
 
-const EXAMPLE_DBC: &str = include_str!("../../../dbc/example.dbc");
+/// A BMS/charger pair that uses every feature of the map files (multiplexing,
+/// value names, extended IDs, f32, low_first, writable tables).
+const EXAMPLE_DBC: &str = include_str!("fixtures/example.dbc");
 
 /// A second node that also sends a `PackVoltage`, to make `BMS.PackVoltage`
 /// ambiguous in one test.
@@ -64,13 +66,37 @@ fn assert_error(name: &str, rows: &str, text: &str) {
 
 #[test]
 fn example_map_is_valid() {
-    let csv = std::fs::read_to_string(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../dbc/example.csv"),
-    )
-    .unwrap();
-    let (errors, warnings) = run("example", "", &csv);
+    let csv = include_str!("fixtures/example.csv");
+    let (errors, warnings) = run("example", "", csv);
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(warnings, Vec::<String>::new());
+}
+
+/// Every map in dbc/ is valid, not only the one compiled in.
+#[test]
+fn bundled_maps_are_valid() {
+    let dbc_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../dbc");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(&dbc_dir).unwrap().flatten() {
+        let csv = entry.path();
+        if csv.extension().is_none_or(|e| e != "csv") {
+            continue;
+        }
+        let path = csv.with_extension("dbc");
+        let bytes = std::fs::read(&path).unwrap();
+        // DBC files are often Latin-1 (as build.rs reads them).
+        let content = String::from_utf8(bytes.clone())
+            .unwrap_or_else(|_| bytes.iter().map(|&b| char::from(b)).collect());
+        let files = [DbcFile {
+            path,
+            module: "bundled".into(),
+            content,
+        }];
+        let result = check(&dbc_dir, &files).unwrap();
+        assert_eq!(result.errors, Vec::<String>::new(), "{}", csv.display());
+        checked += 1;
+    }
+    assert!(checked > 0, "no map files in {}", dbc_dir.display());
 }
 
 #[test]
@@ -268,4 +294,27 @@ fn unselected_map_is_not_checked() {
     let checked = check(&dir, &[]).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(checked.errors, Vec::<String>::new());
+}
+
+#[test]
+fn sim_column() {
+    let check_sim = |name: &str, sim: &str| {
+        run(
+            name,
+            "",
+            &format!(
+                "table,address,signal,type,scale,word_order,description,sim\n\
+                 INPUT_REGISTER,2,BMS.PackVoltage,u16,10,,,{sim}\n"
+            ),
+        )
+        .0
+    };
+    assert_eq!(check_sim("sim-ok", "350..400"), Vec::<String>::new());
+    assert_eq!(check_sim("sim-value", "380.5"), Vec::<String>::new());
+    let errors = check_sim("sim-text", "high");
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert!(errors[0].contains("expected a value"), "{errors:#?}");
+    let errors = check_sim("sim-range", "0..7000");
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert!(errors[0].contains("can only hold"), "{errors:#?}");
 }

@@ -5,8 +5,8 @@
 //! dropped. Every line has a timestamp, the level and where it came from:
 //!
 //! ```text
-//! 2026-12-01 15:52:08.226+10:00 NOTICE  [rust:can2modbus_core::ws] UI WebSocket listening on ws://127.0.0.1:61149
-//! 2026-12-01 15:52:09.104+10:00 INFO    [web:heartbeats] connected to ws://127.0.0.1:61149
+//! 2026-12-01 15:52:08.226+10:00 NOTICE  [rust:can2modbus_core::ws] UI WebSocket listening on ws://127.0.0.1:31149
+//! 2026-12-01 15:52:09.104+10:00 INFO    [web:heartbeats] connected to ws://127.0.0.1:31149
 //! ```
 //!
 //! - `rust:<module>`: our Rust code (via the [`error!`](crate::error),

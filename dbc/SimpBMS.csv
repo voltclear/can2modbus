@@ -1,0 +1,36 @@
+# Modbus map for SimpBMS.dbc (SimpBMS, Victron-style CAN messages).
+# The format is described in README.md ("Modbus map"). build.rs checks this file
+# against the DBC file and fails the build on any mistake.
+#
+# All BMS maps share one layout (input registers 0-1 are the heartbeat):
+#   IR2 SOC %, IR3 SOH %, IR4-5 pack voltage 0.01 V, IR6-7 current 0.1 A (signed),
+#   IR8/9 min/max cell voltage mV, IR10/11 min/max temperature, IR12 average
+#   temperature 0.1 degC, IR13-14 charge voltage limit 0.1 V, IR15-16 charge
+#   current limit 0.1 A, IR17 minimum discharge voltage 0.1 V, IR18 discharge
+#   current limit 0.1 A. 32-bit values are high word first.
+# Registers from IR19 and the input status bits are specific to each BMS.
+# sim: the value or range (min..max) that --can-interface sim sends.
+table,address,signal,type,scale,word_order,description,sim
+INPUT_REGISTER,2,Vector__XXX.SOC,u16,,,State of charge in %,20..95
+INPUT_REGISTER,3,Vector__XXX.SOH,u16,,,State of health in %,97..100
+INPUT_REGISTER,4,Vector__XXX.Voltage,u32,100,,Pack voltage in 0.01 V,48..54
+INPUT_REGISTER,6,Vector__XXX.Current,i32,10,,Pack current in 0.1 A,0..60
+INPUT_REGISTER,8,Vector__XXX.Min_Cell_Voltage,u16,,,Lowest cell voltage in mV,3200..3330
+INPUT_REGISTER,9,Vector__XXX.Max_Cell_Voltage,u16,,,Highest cell voltage in mV,3340..3480
+INPUT_REGISTER,10,Vector__XXX.Min_Temp,u16,,,Lowest temperature in K,291..296
+INPUT_REGISTER,11,Vector__XXX.Max_temp,u16,,,Highest temperature in K,298..308
+INPUT_REGISTER,12,Vector__XXX.Temp,u16,10,,Battery temperature in 0.1 degC,20..32
+INPUT_REGISTER,13,Vector__XXX.Charge_Voltage,u32,10,,Charge voltage limit in 0.1 V,56.8
+INPUT_REGISTER,15,Vector__XXX.Charge_Current,u32,10,,Charge current limit in 0.1 A,50
+INPUT_REGISTER,17,Vector__XXX.Discharge_Voltage,u16,10,,Minimum discharge voltage in 0.1 V,44.8
+INPUT_REGISTER,18,Vector__XXX.Discharge_Current,u16,10,,Discharge current limit in 0.1 A,100
+# SimpBMS only
+INPUT_REGISTER,30,Vector__XXX.Status,u16,,,"BMS state: 1 Ready, 2 Drive, 3 Charge, 4 Precharge, 5 Error"
+INPUT_REGISTER,31,Vector__XXX.alarm0,u16,,,Alarm flags byte 0,0
+INPUT_REGISTER,32,Vector__XXX.alarm1,u16,,,Alarm flags byte 1,0
+INPUT_REGISTER,33,Vector__XXX.alarm2,u16,,,Alarm flags byte 2,0
+INPUT_REGISTER,34,Vector__XXX.alarm3,u16,,,Alarm flags byte 3,0
+INPUT_REGISTER,35,Vector__XXX.warn0,u16,,,Warning flags byte 0,0
+INPUT_REGISTER,36,Vector__XXX.warn1,u16,,,Warning flags byte 1,0
+INPUT_REGISTER,37,Vector__XXX.warn2,u16,,,Warning flags byte 2,0
+INPUT_REGISTER,38,Vector__XXX.warn3,u16,,,Warning flags byte 3,0

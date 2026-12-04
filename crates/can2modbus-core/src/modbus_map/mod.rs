@@ -490,7 +490,7 @@ impl WriteHandler for ModbusMap {
     }
 }
 
-/// Written for the map in `dbc/example.csv`: run when it is the one compiled
-/// in (see build.rs).
-#[cfg(all(test, can2modbus_example_map))]
+/// Tests for any map; `tests/inverter.rs` runs when `dbc/inverter.csv` is the
+/// map compiled in (see build.rs).
+#[cfg(test)]
 mod tests;

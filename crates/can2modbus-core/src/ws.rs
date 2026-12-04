@@ -3,7 +3,7 @@
 //! The multicast heartbeat is for the outside world (e.g. Modbus clients
 //! discovering the service). The UI can't receive UDP multicast, so the service
 //! also pushes every heartbeat it sends straight to the UI over this WebSocket.
-//! The CLI serves it on `127.0.0.1:61149` by default; the desktop app on a free
+//! The CLI serves it on `127.0.0.1:31149` by default; the desktop app on a free
 //! loopback port that it tells its frontend about.
 //!
 //! Every message is a JSON text frame tagged by `type`:
@@ -33,8 +33,13 @@ use std::thread;
 use std::time::Duration;
 use tungstenite::{Error as WsError, Message};
 
-/// Default WebSocket port of the CLI (`--ws-bind 127.0.0.1:61149`).
-pub const DEFAULT_WS_PORT: u16 = 61149;
+/// Default WebSocket port of the CLI (`--ws-bind 127.0.0.1:31149`).
+///
+/// Below Windows' dynamic port range (49152-65535), parts of which Hyper-V
+/// reserves (`netsh int ipv4 show excludedportrange protocol=tcp`): WSL can't
+/// forward a reserved port to Windows, so a browser there couldn't connect.
+/// Also below Linux's ephemeral range (32768-60999).
+pub const DEFAULT_WS_PORT: u16 = 31149;
 
 /// How long a client may take to complete the WebSocket handshake.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -241,17 +246,20 @@ mod tests {
             "{hello}"
         );
         // The map compiled in (chosen at build time).
-        if cfg!(can2modbus_example_map) {
+        if let Some(point) = crate::modbus_map::POINTS.first() {
+            assert!(hello.contains(r#""points":[{"table":"#), "{hello}");
             assert!(
-                hello.contains(r#""points":[{"table":"INPUT_REGISTER","address":2,"#),
+                hello.contains(&format!(r#""name":"{}""#, point.name)),
                 "{hello}"
             );
-            assert!(hello.contains(r#""name":"BMS.PackVoltage""#), "{hello}");
+        }
+        if let Some(tx) = crate::modbus_map::TX_MESSAGES.first() {
             assert!(
-                hello.contains(r#""txMessages":[{"name":"ChargerCommand""#),
+                hello.contains(&format!(r#""txMessages":[{{"name":"{}""#, tx.name)),
                 "{hello}"
             );
-        } else if crate::MODBUS_MAP_FILE == "none" {
+        }
+        if crate::MODBUS_MAP_FILE == "none" {
             assert!(
                 hello.contains(r#""modbusMap":{"points":[],"txMessages":[]}"#),
                 "{hello}"

@@ -3,7 +3,7 @@ import type { AppInfo, Backend, HeartbeatInfo, Status } from "./types";
 
 /** WebSocket of a locally running service (`cargo run`); override with VITE_HEARTBEAT_WS_URL. */
 const DEV_HEARTBEAT_WS_URL =
-  import.meta.env.VITE_HEARTBEAT_WS_URL ?? "ws://127.0.0.1:61149";
+  import.meta.env.VITE_HEARTBEAT_WS_URL ?? "ws://127.0.0.1:31149";
 
 /** True when running inside the Tauri webview (vs. a plain browser). */
 export function isTauri(): boolean {

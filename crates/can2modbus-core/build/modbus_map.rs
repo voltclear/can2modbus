@@ -23,7 +23,7 @@ pub struct DbcFile {
 }
 
 /// Columns of a map file; `table`, `address` and `signal` are required.
-const COLUMNS: [&str; 7] = [
+const COLUMNS: [&str; 8] = [
     "table",
     "address",
     "signal",
@@ -31,6 +31,7 @@ const COLUMNS: [&str; 7] = [
     "scale",
     "word_order",
     "description",
+    "sim",
 ];
 
 /// Input registers reserved for the heartbeat sequence number.
@@ -155,6 +156,9 @@ struct Point<'a> {
     scale: Option<f64>,
     name: String,
     description: String,
+    /// Raw range `--can-interface sim` sweeps the signal through (the `sim`
+    /// column); `None` = the DBC range.
+    sim: Option<(i64, i64)>,
     message: &'a Message,
     signal: &'a Signal,
 }
@@ -792,6 +796,8 @@ fn check_row<'a>(
         }
     }
 
+    let sim = check_sim(row.get("sim"), signal, name, file, line, report);
+
     if report.errors.len() > errors_before {
         return None;
     }
@@ -814,9 +820,57 @@ fn check_row<'a>(
         scale,
         name: name.to_string(),
         description,
+        sim,
         message,
         signal,
     })
+}
+
+/// The `sim` column: a physical value (`3.3`) or range (`3.2..3.4`) for
+/// `--can-interface sim`, as a raw range; `None` if empty or wrong.
+fn check_sim(
+    text: &str,
+    signal: &Signal,
+    name: &str,
+    file: &str,
+    line: usize,
+    report: &mut Report,
+) -> Option<(i64, i64)> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let (lo, hi) = text.split_once("..").unwrap_or((text, text));
+    let (Ok(lo), Ok(hi)) = (lo.trim().parse::<f64>(), hi.trim().parse::<f64>()) else {
+        report.error(
+            file,
+            line,
+            format!("sim `{text}`: expected a value (e.g. 3.3) or a range (e.g. 3.2..3.4)"),
+        );
+        return None;
+    };
+    if signal.factor == 0.0 {
+        return None;
+    }
+    let raw = |v: f64| ((v - signal.offset) / signal.factor).round();
+    let (a, b) = (raw(lo), raw(hi));
+    let (raw_lo, raw_hi) = (a.min(b), a.max(b));
+    let (bits_lo, bits_hi) = raw_bits_range(signal);
+    if raw_lo < bits_lo || raw_hi > bits_hi {
+        let to_physical = |v: f64| v * signal.factor + signal.offset;
+        let (p, q) = (to_physical(bits_lo), to_physical(bits_hi));
+        report.error(
+            file,
+            line,
+            format!(
+                "sim `{text}`: {name} can only hold {}..{}",
+                p.min(q),
+                p.max(q)
+            ),
+        );
+        return None;
+    }
+    Some((raw_lo as i64, raw_hi as i64))
 }
 
 /// No overlapping addresses within a table, across all map files; nothing
@@ -1216,7 +1270,8 @@ fn generate_code(points: &[Point]) -> String {
     out.push_str("];\n\n");
     out.push_str(
         "/// Frame `step` of simulated message `index`: every signal sweeps through its\n\
-         /// range (or its value table), multiplexed groups take turns.\n\
+         /// `sim` range from the map, else its DBC range (or its value table);\n\
+         /// multiplexed groups take turns.\n\
          pub fn simulate(index: usize, step: u64) -> Option<CanFrame> {\n    use super::{sim_pick, sim_sweep};\n    match index {\n",
     );
     for (k, mref) in sim.iter().enumerate() {
@@ -1230,7 +1285,18 @@ fn generate_code(points: &[Point]) -> String {
                 .iter()
                 .map(|v| v.id)
                 .collect();
-            let value = if values.is_empty() {
+            // The map's `sim` column, if any row of this signal has one.
+            let sim = points
+                .iter()
+                .filter(|p| {
+                    p.dbc.module == mref.dbc.module
+                        && p.message.name == mref.message.name
+                        && p.signal.name == s.name
+                })
+                .find_map(|p| p.sim);
+            let value = if let Some((lo, hi)) = sim {
+                format!("sim_sweep({lo}, {hi}, step, {})", phase * 13)
+            } else if values.is_empty() {
                 let (lo, hi) = raw_range(s);
                 let clamp = |v: f64| v.clamp(i64::MIN as f64, i64::MAX as f64) as i64;
                 format!(

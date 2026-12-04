@@ -23,7 +23,7 @@ Default CAN interface: slcan (first CANable found), slcan:<port> (e.g.
 slcan:COM5) or sim. SocketCAN (can0) is Linux only.
 
 .PARAMETER ModbusMap
-Modbus map in dbc\, e.g. example.csv, or none.
+Modbus map in dbc\, e.g. SimpBMS.csv (the default), or none.
 
 .PARAMETER Yes
 Don't ask: use the options given, else the saved ones.
@@ -35,7 +35,7 @@ Don't build the desktop app.
 scripts\build.ps1
 
 .EXAMPLE
-scripts\build.ps1 -CanInterface sim -ModbusMap example.csv -Yes
+scripts\build.ps1 -CanInterface sim -ModbusMap inverter.csv -Yes
 #>
 param(
     [string]$CanInterface = "",
@@ -48,6 +48,8 @@ $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 
 $OptionsFile = "build-options.env"
+# The Modbus map when none is saved (as in build.rs).
+$DefaultMap = "SimpBMS.csv"
 $Ask = -not $Yes
 # Nobody to ask (e.g. CI): use what is given or saved.
 if ([Console]::IsInputRedirected) {
@@ -175,7 +177,7 @@ function Select-CanInterface {
 }
 
 function Select-ModbusMap {
-    $current = if ($savedMap) { $savedMap -replace '^dbc[\\/]', '' } elseif ($maps.Count -ge 1) { $maps[0] } else { "none" }
+    $current = if ($savedMap) { $savedMap -replace '^dbc[\\/]', '' } else { $DefaultMap }
     if ($current -ne "none" -and -not $current.EndsWith(".csv")) {
         $current = "$current.csv"
     }
@@ -183,7 +185,8 @@ function Select-ModbusMap {
     Write-Host "Modbus map (dbc\<name>.csv, checked against dbc\<name>.dbc)"
     $default = $maps.Count + 1
     for ($i = 0; $i -lt $maps.Count; $i++) {
-        $rows = @(Get-Content (Join-Path "dbc" $maps[$i]) | Where-Object { $_.Trim() }).Count - 1
+        # Rows that aren't blank or # comments, less the header.
+        $rows = @(Get-Content (Join-Path "dbc" $maps[$i]) | Where-Object { $_.Trim() -and -not $_.Trim().StartsWith("#") }).Count - 1
         Write-Host "  $($i + 1)) $($maps[$i]) ($rows signals)"
         if ($maps[$i] -eq $current) {
             $default = $i + 1
@@ -215,6 +218,8 @@ if (-not $ModbusMap) {
         $ModbusMap = $maps[0]
     } elseif ($maps.Count -eq 0) {
         $ModbusMap = "none"
+    } elseif ($maps -contains $DefaultMap) {
+        $ModbusMap = $DefaultMap
     } else {
         Fail "several Modbus maps ($($maps -join ', ')): choose one with -ModbusMap"
     }

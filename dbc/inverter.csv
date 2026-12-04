@@ -1,0 +1,58 @@
+# Modbus map for inverter.dbc: DTI HV500 motor inverter (node ID 4, extended IDs).
+# The format is described in README.md ("Modbus map"). build.rs checks this file
+# against the DBC file and fails the build on any mistake. Layout: dbc/RESOURCE.md.
+#
+# Input registers and input status: what the inverter reports (every 100 ms).
+# Holding registers and coils: commands. A write sends its message right away
+# and then every 100 ms. The HV500 obeys the last control command it got (AC
+# current, brake current, ERPM, position or relative current): write only one.
+# sim: the value or range (min..max) that --can-interface sim sends.
+table,address,signal,type,scale,word_order,description,sim
+INPUT_REGISTER,2,HV500_controller.Actual_ERPM,i32,,,"Electrical RPM (motor RPM x pole pairs)",0..30000
+INPUT_REGISTER,4,HV500_controller.Actual_Duty,i16,10,,"Duty cycle in 0.1 %, negative = regenerating",0..60
+INPUT_REGISTER,5,HV500_controller.Actual_InputVoltage,i16,,,DC input voltage in V,330..400
+INPUT_REGISTER,6,HV500_controller.Actual_ACCurrent,i16,10,,"Motor (AC) current in 0.1 A peak, negative = regenerating",0..200
+INPUT_REGISTER,7,HV500_controller.Actual_DCCurrent,i16,10,,"DC current in 0.1 A, negative = regenerating",0..120
+INPUT_REGISTER,8,HV500_controller.Actual_TempController,i16,10,,Inverter temperature in 0.1 degC,35..60
+INPUT_REGISTER,9,HV500_controller.Actual_TempMotor,i16,10,,Motor temperature in 0.1 degC,40..80
+INPUT_REGISTER,10,HV500_controller.Actual_FaultCode,u16,,,"Fault code: 0 = no fault (see the DBC value names)",0
+INPUT_REGISTER,11,HV500_controller.Actual_FOC_id,i32,100,,FOC current Id in 0.01 A peak,-20..0
+INPUT_REGISTER,13,HV500_controller.Actual_FOC_iq,i32,100,,FOC current Iq in 0.01 A peak,0..200
+INPUT_REGISTER,15,HV500_controller.Actual_Throttle,i16,,,Throttle in %,0..60
+INPUT_REGISTER,16,HV500_controller.Actual_Brake,i16,,,Brake in %,0
+INPUT_REGISTER,17,HV500_controller.Drive_enable,u16,,,"Drive enabled (1) or not (0)",1
+INPUT_REGISTER,18,HV500_controller.CAN_map_version,u16,10,,"CAN map version x 10, e.g. 23 = V2.3",2.3
+INPUT_STATUS,0,HV500_controller.Digital_input_1,,,,Digital input 1,1
+INPUT_STATUS,1,HV500_controller.Digital_input_2,,,,Digital input 2,0
+INPUT_STATUS,2,HV500_controller.Digital_input_3,,,,Digital input 3,0
+INPUT_STATUS,3,HV500_controller.Digital_input_4,,,,Digital input 4,0
+INPUT_STATUS,4,HV500_controller.Digital_output_1,,,,Digital output 1,0..1
+INPUT_STATUS,5,HV500_controller.Digital_output_2,,,,Digital output 2,0
+INPUT_STATUS,6,HV500_controller.Digital_output_3,,,,Digital output 3,0
+INPUT_STATUS,7,HV500_controller.Digital_output_4,,,,Digital output 4,0
+INPUT_STATUS,8,HV500_controller.Capacitor_temp_limit,,,,Limited by capacitor temperature,0
+INPUT_STATUS,9,HV500_controller.DC_current_limit,,,,Limited by DC current,0
+INPUT_STATUS,10,HV500_controller.Drive_enable_limit,,,,Limited by drive enable,0
+INPUT_STATUS,11,HV500_controller.IGBT_accel_limit,,,,Limited by IGBT temperature rise,0
+INPUT_STATUS,12,HV500_controller.IGBT_temp_limit,,,,Limited by IGBT temperature,0
+INPUT_STATUS,13,HV500_controller.Input_voltage_limit,,,,Limited by input voltage,0
+INPUT_STATUS,14,HV500_controller.Motor_accel_limit,,,,Limited by motor temperature rise,0
+INPUT_STATUS,15,HV500_controller.Motor_temp_limit,,,,Limited by motor temperature,0
+INPUT_STATUS,16,HV500_controller.RPM_min_limit,,,,Limited by minimum RPM,0
+INPUT_STATUS,17,HV500_controller.RPM_max_limit,,,,Limited by maximum RPM,0
+INPUT_STATUS,18,HV500_controller.Power_limit,,,,Limited by power,0
+HOLDING_REGISTER,0,HV500_commands.CMD_DriveEnable,u16,,,"Write 1 to allow driving, 0 to stop",
+HOLDING_REGISTER,1,HV500_commands.CMD_TargetAcCurrent,i16,10,,Target AC current in 0.1 A,
+HOLDING_REGISTER,2,HV500_commands.CMD_TargetBrakeCurrent,i16,10,,Target brake current in 0.1 A,
+HOLDING_REGISTER,3,HV500_commands.CMD_TargetSpeed,i32,,,Target speed in ERPM,
+HOLDING_REGISTER,5,HV500_commands.CMD_TargetPosition,i16,10,,Target position in 0.1 degree,
+HOLDING_REGISTER,6,HV500_commands.CMD_TargetRelativeCurrent,i16,10,,Target current in 0.1 % of the maximum,
+HOLDING_REGISTER,7,HV500_commands.CMD_TargeRelativeBrakeCurrent,i16,10,,Target brake current in 0.1 % of the maximum,
+HOLDING_REGISTER,8,HV500_commands.CMD_MaxAcCurrent,i16,10,,Maximum AC current in 0.1 A,
+HOLDING_REGISTER,9,HV500_commands.CMD_MaxAcBrakeCurrent,i16,10,,"Maximum AC brake current in 0.1 A (negative)",
+HOLDING_REGISTER,10,HV500_commands.CMD_MaxDcCurrent,i16,10,,Maximum DC current in 0.1 A,
+HOLDING_REGISTER,11,HV500_commands.CMD_MaxDcBrakeCurrent,i16,10,,"Maximum DC brake current in 0.1 A (negative)",
+COIL,0,HV500_commands.CMD_SetDigOutput1,,,,Write 1 to switch digital output 1 on,
+COIL,1,HV500_commands.CMD_SetDigOutput2,,,,Write 1 to switch digital output 2 on,
+COIL,2,HV500_commands.CMD_SetDigOutput3,,,,Write 1 to switch digital output 3 on,
+COIL,3,HV500_commands.CMD_SetDigOutput4,,,,Write 1 to switch digital output 4 on,

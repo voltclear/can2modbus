@@ -1,0 +1,21 @@
+# Modbus map for BugPlug-OpenInverter.dbc: the OpenInverter CAN_IO control
+# message (ID 0x001), which this bridge sends to the inverter.
+# The format is described in README.md ("Modbus map"). build.rs checks this file
+# against the DBC file and fails the build on any mistake. Layout: dbc/RESOURCE.md.
+#
+# Coils: write 1 or 0; a write sends CAN_IO right away (the DBC sets no cycle
+# time, so only on writes), with the other bits as last written.
+# Input status: the same bits as last seen on the bus (including our own).
+table,address,signal,type,scale,word_order,description
+COIL,0,Vector__XXX.Cruise,,,,Write 1 to switch cruise control on
+COIL,1,Vector__XXX.Start,,,,Write 1 to start
+COIL,2,Vector__XXX.Brake,,,,Write 1 to brake
+COIL,3,Vector__XXX.Forward,,,,Write 1 to select forward
+COIL,4,Vector__XXX.Reverse,,,,Write 1 to select reverse
+COIL,5,Vector__XXX.BMS,,,,Write 1 when the BMS allows driving
+INPUT_STATUS,0,Vector__XXX.Cruise,,,,Cruise control on
+INPUT_STATUS,1,Vector__XXX.Start,,,,Start
+INPUT_STATUS,2,Vector__XXX.Brake,,,,Brake
+INPUT_STATUS,3,Vector__XXX.Forward,,,,Forward selected
+INPUT_STATUS,4,Vector__XXX.Reverse,,,,Reverse selected
+INPUT_STATUS,5,Vector__XXX.BMS,,,,BMS allows driving

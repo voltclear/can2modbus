@@ -35,17 +35,17 @@ then, stopping at the first failure:
 
 ```bash
 scripts/build.sh
-scripts/build.sh --can-interface slcan --modbus-map example.csv --yes --no-app
+scripts/build.sh --can-interface slcan --modbus-map inverter.csv --yes --no-app
 ```
 
 ```powershell
 scripts\build.ps1
-scripts\build.ps1 -CanInterface slcan:COM5 -ModbusMap example.csv -Yes -NoApp
+scripts\build.ps1 -CanInterface slcan:COM5 -ModbusMap inverter.csv -Yes -NoApp
 ```
 
 Plain `cargo` commands use the saved options too. Without `build-options.env`
-the defaults are `can0` on Linux and `slcan` elsewhere, and the map file if
-`dbc/` has exactly one. `CAN2MODBUS_BUILD_CAN_INTERFACE` and
+the defaults are `can0` on Linux and `slcan` elsewhere, and `SimpBMS.csv` as
+the map (or the only map file, if `dbc/` has exactly one). `CAN2MODBUS_BUILD_CAN_INTERFACE` and
 `CAN2MODBUS_BUILD_MODBUS_MAP` override the file (e.g. in CI). An invalid
 choice stops the build with a message saying where the value came from. The
 startup log shows both (`Default CAN`, `Modbus map`).
@@ -79,8 +79,15 @@ cargo run            # in a second terminal: the Rust service, for live heartbea
 The bridge status card uses a mock backend; the page shows "Browser dev mode
 (mock backend)" so it is clear which backend is active. The heartbeat table is
 real: the page connects to the running service's WebSocket on
-`ws://127.0.0.1:61149` (override with `VITE_HEARTBEAT_WS_URL`) and reconnects
+`ws://127.0.0.1:31149` (override with `VITE_HEARTBEAT_WS_URL`) and reconnects
 automatically whenever the service is (re)started.
+
+With the service and `npm run dev` in WSL and the browser on Windows, WSL
+forwards both ports to Windows' `127.0.0.1`. It can't forward a port that
+Windows has reserved (`netsh int ipv4 show excludedportrange protocol=tcp`,
+mostly within 49152-65535); the page then stays "not connected". Run the
+service with another `--ws-bind` port and set `VITE_HEARTBEAT_WS_URL` to
+match.
 
 `npm run build` type-checks and builds the static frontend to `dist/`.
 
@@ -122,6 +129,18 @@ scripts/run-test.sh                               # the whole workspace, regener
 `cargo test --workspace` (and `scripts/run-test.sh`) also builds the Tauri
 crate, so on Linux it needs the desktop app's system libraries.
 
+The tests run with the map selected at build time. Every map in `dbc/` is
+checked against its DBC file whatever is selected, and the tests that pin
+down exact register values run with `dbc/inverter.csv` (the map with every
+table; CI runs them too):
+
+```bash
+CAN2MODBUS_BUILD_MODBUS_MAP=inverter.csv cargo test -p can2modbus-core
+```
+
+The map checks' own tests use `tests/fixtures/example.dbc` and `example.csv`,
+a BMS/charger pair that uses every map feature.
+
 ## Generated code
 
 Generated files are never edited or committed; they are rebuilt from their
@@ -150,10 +169,21 @@ crates/can2modbus-core/src/can_messages/
     <name>.rs            one module per DBC, regenerated when dbc/ changes
     <name>_tests.rs      generated round-trip tests for every message in it
   test/                hand-written tests, run by `cargo test`
-    mod.rs, dbc_example.rs
+    mod.rs, dbc_simp_bms.rs, dbc_inverter.rs
 ```
 
-[dbc/example.dbc](dbc/example.dbc) is an example (a BMS/charger pair).
+The DBC files and their sources are listed in [dbc/RESOURCE.md](dbc/RESOURCE.md).
+Some third-party DBC files contain things dbc-codegen turns into Rust that
+doesn't compile; `build.rs` changes them before generating the code (and the
+map checks see the same changes), printing a `cargo:warning` for each file:
+
+- an unset range, `[0|0]` (dbc-codegen's setters would accept only 0), is set
+  to what the signal can hold;
+- a range that an integer signal (integer factor and offset) can't hold, e.g.
+  `[0|2.55]` or `[0|65535]` on an 8-bit signal, is rounded outwards and limited
+  to what the signal can hold;
+- value names (`VAL_`) of 1-bit signals are ignored.
+
 To add, change or remove DBC files, just edit `dbc/` and run:
 
 ```bash
@@ -161,7 +191,8 @@ cargo test -p can2modbus-core
 ```
 
 Tests for specific signal values are hand-written in `test/` (declare each file
-in `test/mod.rs`); `test/dbc_example.rs` covers `dbc/example.dbc`.
+in `test/mod.rs`): `test/dbc_simp_bms.rs` and `test/dbc_inverter.rs` check
+known frames of `SimpBMS.dbc` and `inverter.dbc`.
 
 ### Modbus map: checks and generated code
 

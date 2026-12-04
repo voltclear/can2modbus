@@ -1,0 +1,36 @@
+# Modbus map for EMUS-MINI3-BMS-DBC-v1_0_0.dbc (EMUS Mini3 BMS).
+# The format is described in README.md ("Modbus map"). build.rs checks this file
+# against the DBC file and fails the build on any mistake.
+#
+# All BMS maps share one layout (input registers 0-1 are the heartbeat):
+#   IR2 SOC %, IR3 SOH %, IR4-5 pack voltage 0.01 V, IR6-7 current 0.1 A (signed),
+#   IR8/9 min/max cell voltage mV, IR10/11 min/max temperature, IR12 average
+#   temperature 0.1 degC, IR13-14 charge voltage limit 0.1 V, IR15-16 charge
+#   current limit 0.1 A, IR17 minimum discharge voltage 0.1 V, IR18 discharge
+#   current limit 0.1 A. 32-bit values are high word first.
+# Registers from IR19 and the input status bits are specific to each BMS.
+# sim: the value or range (min..max) that --can-interface sim sends.
+table,address,signal,type,scale,word_order,description,sim
+INPUT_REGISTER,2,EMUS_BMS.State_Of_Charge_Param_Std.SOCParams_EstimatedUserSOC,u16,,,State of charge in %,20..95
+INPUT_REGISTER,3,EMUS_BMS.State_Of_Charge_Param_Std.SOC_Params_EstimatedSOH,u16,,,State of health in %,97..100
+# IR4-5 (pack voltage): not sent by the Mini3, left unmapped.
+INPUT_REGISTER,6,EMUS_BMS.State_Of_Charge_Param_Std.SOCParams_Current,i32,10,,"Pack current in 0.1 A, negative = discharging",-80..40
+INPUT_REGISTER,8,Vector__XXX.VoltOverallParam_MinCellVoltage,u16,1000,,Lowest cell voltage in mV,3.2..3.32
+INPUT_REGISTER,9,Vector__XXX.VoltOverallParam_MaxCellVoltage,u16,1000,,Highest cell voltage in mV,3.34..3.48
+INPUT_REGISTER,10,EMUS_BMS.Cell_Temp_Overall_Param_Std.CellOverallPar_MinCellTemp,i16,,,Lowest cell temperature in degC,18..23
+INPUT_REGISTER,11,EMUS_BMS.Cell_Temp_Overall_Param_Std.CellOverallPar_MaxCellTemp,i16,,,Highest cell temperature in degC,25..35
+INPUT_REGISTER,12,EMUS_BMS.Cell_Temp_Overall_Param_Std.CellOverallPar_AvgCellTemp,i16,10,,Average cell temperature in 0.1 degC,21..28
+INPUT_REGISTER,13,Vector__XXX.Bms_MaxAllowedChrgVolt,u32,10,,Charge voltage limit in 0.1 V,403.2
+INPUT_REGISTER,15,Vector__XXX.Bms_MaxAllowedChrgCurr,u32,10,,Charge current limit in 0.1 A,32
+INPUT_REGISTER,17,EMUS_BMS.Neuro2_BatteryVoltMinDischrg,u16,10,,Minimum discharge voltage in 0.1 V,300
+INPUT_REGISTER,18,EMUS_BMS.Neuro2_Dischrg_Current_Warn,u16,10,,Discharge current limit in 0.1 A,150
+# EMUS only
+INPUT_REGISTER,19,Vector__XXX.VoltOverallParam_AvrgCellVoltage,u16,1000,,Average cell voltage in mV,3.3..3.4
+INPUT_REGISTER,20,EMUS_BMS.State_Of_Charge_Param_Std.SOCParams_Estimated_Charge,u16,10,,Remaining charge in 0.1 Ah,20..95
+INPUT_REGISTER,21,EMUS_BMS.Energy_Parameters_Std.Energy_EstimatedEnergy,u16,100,,Remaining energy in 0.01 kWh,6..29
+INPUT_REGISTER,22,Vector__XXX.OverallParams2_NumberOfCells,u16,,,Number of cells,96
+INPUT_STATUS,0,EMUS_BMS.Overall_Parameters_Std.OverallParams_BatteryContactor,,,,Battery contactor on,1
+INPUT_STATUS,1,EMUS_BMS.Overall_Parameters_Std.OverallParams_ContactorPreCharge,,,,Pre-charge contactor on,0
+INPUT_STATUS,2,EMUS_BMS.Overall_Parameters_Std.OverallParams_ChargerEnable,,,,Charger enabled,0..1
+INPUT_STATUS,3,EMUS_BMS.Overall_Parameters_Std.OverallParams_ChargingInterlock,,,,Charging interlock active,0
+INPUT_STATUS,4,EMUS_BMS.Overall_Parameters_Std.OverallParams_FastCharge,,,,Fast charge active,0
