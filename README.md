@@ -10,23 +10,12 @@ A CAN to Modbus bridge written in Rust. It ships two ways:
 > The bridge receives CAN frames (SocketCAN or SLCAN, see [CAN interfaces](#can-interfaces))
 > and runs a [Modbus TCP server](#modbus-server). The DBC signals listed in a
 > [Modbus map](#modbus-map) file are served as registers, and client writes are
-> sent as CAN frames. What's still missing is in [TODO.md](TODO.md).
+> sent as CAN frames.
 
-## Layout
+## Screenshot
 
-```
-Cargo.toml                 Rust workspace (version + repository URL live here)
-proto/heartbeat.proto      Heartbeat packet definition (Rust + TS are generated from it)
-buf.gen.yaml               TypeScript code generation config (-> src/gen/)
-database/*.dbc                  CAN databases (Rust is generated from them)
-database/*.csv                  Modbus maps, one per DBC file (see Modbus map)
-scripts/config.sh, .ps1    choose the build options, generate the code, run the tests (BUILD.md)
-scripts/build.sh, .ps1     build with those options (BUILD.md)
-crates/can2modbus-core/    Bridge, CAN backends, Modbus server, heartbeat and logging, shared by the CLI and the app
-crates/can2modbus-cli/     `can2modbus` binary
-src-tauri/                 Tauri app (Rust side: commands exposing the bridge)
-src/, index.html           TypeScript frontend (Vite)
-```
+![CAN2Modbus App](screenshot/CAN2ModbusApp.png)
+![Modbus Client](screenshot/ModbusClient.png)
 
 ## Command-line usage
 
@@ -276,8 +265,18 @@ Default log directory: `~/.local/share/can2modbus/logs/` (Linux),
 easiest way to set the desktop app's level, e.g.
 `CAN2MODBUS_LOG_LEVEL=debug npm run app:dev`.
 
-## Project URL
+## Layout
 
-The GitHub URL shown in the app and in `can2modbus --help` comes from
-`repository` in the root `Cargo.toml`. Update it there once the repository exists.
-
+```
+Cargo.toml                 Rust workspace (version + repository URL live here)
+proto/heartbeat.proto      Heartbeat packet definition (Rust + TS are generated from it)
+buf.gen.yaml               TypeScript code generation config (-> src/gen/)
+database/*.dbc                  CAN databases (Rust is generated from them)
+database/*.csv                  Modbus maps, one per DBC file (see Modbus map)
+scripts/config.sh, .ps1    choose the build options, generate the code, run the tests (BUILD.md)
+scripts/build.sh, .ps1     build with those options (BUILD.md)
+crates/can2modbus-core/    Bridge, CAN backends, Modbus server, heartbeat and logging, shared by the CLI and the app
+crates/can2modbus-cli/     `can2modbus` binary
+src-tauri/                 Tauri app (Rust side: commands exposing the bridge)
+src/, index.html           TypeScript frontend (Vite)
+```
