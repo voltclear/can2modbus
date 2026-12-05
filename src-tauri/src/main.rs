@@ -98,7 +98,7 @@ fn heartbeat_info(heartbeat: State<'_, HeartbeatState>) -> HeartbeatInfo {
 /// Starts the heartbeat; each one carries `bridge`'s current Modbus address,
 /// and its sequence number goes into the bridge's Modbus input registers 0–1.
 fn start_heartbeat(bridge: Arc<Bridge>) -> HeartbeatState {
-    let config = HeartbeatConfig::default();
+    let config = HeartbeatConfig::default().describe(bridge.config());
     // Port 0: the OS picks a free port, so the app never clashes with the CLI.
     let ws_bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let (ws, ws_error) = match WsServer::start(ws_bind, &WsMessage::hello(config.port)) {

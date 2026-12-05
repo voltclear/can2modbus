@@ -112,8 +112,9 @@ cargo run            # in a second terminal: the Rust service, for live heartbea
 ```
 
 The bridge status card uses a mock backend; the page shows "Browser dev mode
-(mock backend)" so it is clear which backend is active. The heartbeat table is
-real: the page connects to the running service's WebSocket on
+(mock backend)" so it is clear which backend is active. The heartbeat is
+real, and so are the CAN interface and Modbus address shown, which come from
+it: the page connects to the running service's WebSocket on
 `ws://127.0.0.1:31149` (override with `VITE_HEARTBEAT_WS_URL`) and reconnects
 automatically whenever the service is (re)started.
 

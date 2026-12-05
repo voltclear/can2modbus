@@ -1,13 +1,11 @@
 import "./styles.css";
 import { createBackend } from "./backend";
-import { startHeartbeatView } from "./heartbeats";
+import { HEARTBEAT_STALE_MS, startHeartbeatView } from "./heartbeats";
 import { configureLogging, createLogger, logUncaughtErrors } from "./log";
 import { ModbusMapView } from "./modbusmap";
 import type { Status } from "./types";
 
 const POLL_MS = 500;
-/** A heartbeat older than this no longer tells where the Modbus server is. */
-const HEARTBEAT_STALE_MS = 3000;
 const log = createLogger("main");
 
 /** Where the Modbus server is, as far as the UI knows. */
@@ -21,20 +19,35 @@ interface ModbusInfo {
 
 /**
  * In browser dev mode the status comes from the mock backend, which can't
- * know the real service's Modbus address, so it is taken from the service's
- * latest heartbeat (`modbus_addr`, empty while the server isn't running).
+ * know the real service's CAN interface and Modbus address, so they are taken
+ * from the service's latest heartbeat (`modbus_addr` is empty while the
+ * server isn't running).
  */
 let modbusFromHeartbeat = false;
-let lastHeartbeat: { modbusAddr: string; receivedAtMs: number } | null = null;
+let lastHeartbeat: {
+  modbusAddr: string;
+  modbusBind: string;
+  canInterface: string;
+  receivedAtMs: number;
+} | null = null;
+
+/** The latest heartbeat, if it isn't too old to trust. */
+function freshHeartbeat(): typeof lastHeartbeat {
+  if (lastHeartbeat === null || Date.now() - lastHeartbeat.receivedAtMs > HEARTBEAT_STALE_MS) {
+    return null;
+  }
+  return lastHeartbeat;
+}
 
 function modbusInfo(status: Status): ModbusInfo {
   if (!modbusFromHeartbeat) {
     return { address: status.modbusAddress, error: status.modbusError, unknown: null };
   }
-  if (lastHeartbeat === null || Date.now() - lastHeartbeat.receivedAtMs > HEARTBEAT_STALE_MS) {
+  const heartbeat = freshHeartbeat();
+  if (heartbeat === null) {
     return { address: null, error: null, unknown: "unknown: no heartbeat from the service" };
   }
-  return { address: lastHeartbeat.modbusAddr || null, error: null, unknown: null };
+  return { address: heartbeat.modbusAddr || null, error: null, unknown: null };
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
@@ -101,11 +114,15 @@ function render(status: Status): void {
   $("can-rx").textContent = status.canFramesRx.toLocaleString();
   $("modbus").textContent = status.modbusRequests.toLocaleString();
   $("errors").textContent = status.errors.toLocaleString();
-  $("can-if").textContent = status.config.canInterface;
+  const heartbeat = modbusFromHeartbeat ? freshHeartbeat() : null;
+  $("can-if").textContent = modbusFromHeartbeat
+    ? (heartbeat?.canInterface ?? "—")
+    : status.config.canInterface;
   $("can-link").textContent = canLinkText(status);
   const modbus = modbusInfo(status);
   $("modbus-bind").textContent =
-    modbus.address ?? (modbusFromHeartbeat ? "—" : status.config.modbusBind);
+    modbus.address ??
+    (modbusFromHeartbeat ? heartbeat?.modbusBind || "—" : status.config.modbusBind);
   $("modbus-state").textContent = modbusStateText(modbus);
   const hint = $("modbus-hint");
   hint.textContent = modbusHintText(modbus);
@@ -192,7 +209,12 @@ async function main(): Promise<void> {
   await startHeartbeatView(
     backend,
     (heartbeat, receivedAtMs) => {
-      lastHeartbeat = { modbusAddr: heartbeat.modbusAddr, receivedAtMs };
+      lastHeartbeat = {
+        modbusAddr: heartbeat.modbusAddr,
+        modbusBind: heartbeat.modbusBind,
+        canInterface: heartbeat.canInterface,
+        receivedAtMs,
+      };
     },
     (msg) => mapView.onMessage(msg),
   );
