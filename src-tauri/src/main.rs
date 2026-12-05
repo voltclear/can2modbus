@@ -157,7 +157,7 @@ fn main() {
     logging::init(&format!("{NAME} desktop app"), &log_config);
     info!("project {REPOSITORY}");
 
-    // Options: --can-interface <IF>, --can-bitrate <BPS>, --modbus-bind <ADDR>,
+    // Options: --can-interface <IF>, --can-bitrate <BPS>, --modbus-bind <ADDR:PORT>,
     // or the CAN2MODBUS_CAN_INTERFACE / CAN2MODBUS_CAN_BITRATE /
     // CAN2MODBUS_MODBUS_BIND environment variables.
     let bridge_config =

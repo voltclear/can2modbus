@@ -48,7 +48,7 @@
 
 ## Modbus
 
-- [x] Modbus TCP server on `--modbus-bind` (default `127.0.0.1:502`): all four
+- [x] Modbus TCP server on `--modbus-bind` (default `0.0.0.0:502`): all four
   tables, any address readable (unused ones read 0). Input registers 0–1 hold
   the heartbeat sequence number (u32, high word first).
 - [x] Map DBC signals to Modbus (`dbc/<name>.csv`, checked by build.rs).

@@ -4,6 +4,9 @@
 #   1. CAN interface: the default the CLI and the app open (`--can-interface`
 #      still overrides it at run time): a real adapter or a simulator.
 #   2. Modbus map: which dbc/<name>.csv (with its dbc/<name>.dbc) is compiled in.
+#   3. Modbus address: where the Modbus TCP server listens by default
+#      (`--modbus-bind` still overrides it at run time), address and port: all
+#      interfaces, localhost, or the address of one interface (Ethernet, Wi-Fi, ...).
 #
 # The choices are saved in build-options.env (not committed) and read by
 # crates/can2modbus-core/build.rs; the saved ones are offered as defaults the
@@ -38,6 +41,10 @@ Usage: scripts/build.sh [options]
                        sim (sweeps the map's signals), bms-sim (SimpBMS),
                        inv-sim (DTI HV500 inverter)
   --modbus-map FILE    Modbus map in dbc/, e.g. SimpBMS.csv (the default), or none
+  --modbus-bind ADDR:PORT
+                       default Modbus TCP address with its port: 0.0.0.0:502
+                       (the default, all interfaces), 127.0.0.1:502 (this
+                       computer only) or one interface's, e.g. 192.168.1.20:502
   -y, --yes            don't ask: use the options given, else the saved ones
   --no-app             don't build the desktop app
   -h, --help           this help
@@ -46,12 +53,14 @@ EOF
 
 can_interface=""
 modbus_map=""
+modbus_bind=""
 ask=true
 build_app=true
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --can-interface) can_interface="${2:?--can-interface needs a value}"; shift 2 ;;
     --modbus-map) modbus_map="${2:?--modbus-map needs a value}"; shift 2 ;;
+    --modbus-bind) modbus_bind="${2:?--modbus-bind needs a value}"; shift 2 ;;
     -y | --yes) ask=false; shift ;;
     --no-app) build_app=false; shift ;;
     -h | --help) usage; exit 0 ;;
@@ -82,6 +91,14 @@ else
 fi
 saved_can="$(saved CAN_INTERFACE)"
 saved_map="$(saved MODBUS_MAP)"
+saved_bind="$(saved MODBUS_BIND)"
+# The Modbus address when none is saved (as in build.rs).
+DEFAULT_BIND=0.0.0.0:502
+
+is_wsl=false
+if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+  is_wsl=true
+fi
 
 # Map files that have a DBC file next to them.
 maps=()
@@ -225,6 +242,128 @@ choose_modbus_map() {
   fi
 }
 
+# What kind of network an interface is on: Wi-Fi, Ethernet, Virtual (VMs,
+# containers, VPNs) or WSL (the virtual network of WSL 2).
+interface_kind() {
+  local name="$1"
+  if [[ -d "/sys/class/net/$name/wireless" || -e "/sys/class/net/$name/phy80211" ]]; then
+    echo Wi-Fi
+    return
+  fi
+  case "$name" in
+    docker* | br-* | virbr* | veth* | vnet* | tun* | tap* | wg* | zt* | tailscale* | lxc* | cni* | vmnet* | utun* | bridge*)
+      echo Virtual
+      return
+      ;;
+  esac
+  if $is_wsl && [[ "$name" == eth* ]]; then
+    echo WSL
+    return
+  fi
+  if [[ "$(uname -s)" == Darwin ]] && command -v networksetup >/dev/null; then
+    local port
+    port="$(networksetup -listallhardwareports 2>/dev/null |
+      awk -v dev="$name" '/^Hardware Port: /{p = substr($0, 16)} $0 == "Device: " dev {print p}')"
+    case "$port" in
+      Wi-Fi | AirPort) echo Wi-Fi ;;
+      "" | *Ethernet* | *LAN*) echo Ethernet ;;
+      *) echo "$port" ;;
+    esac
+    return
+  fi
+  echo Ethernet
+}
+
+# The IPv4 addresses of this computer's network interfaces (not loopback or
+# link-local), as "kind|interface|address" lines.
+network_addresses() {
+  if command -v ip >/dev/null; then
+    local _num ifname _family cidr _rest
+    ip -4 -o addr show scope global 2>/dev/null |
+      while read -r _num ifname _family cidr _rest; do
+        # Loopback (WSL gives it an extra address): already offered as 127.0.0.1.
+        if [[ "$ifname" == lo* ]]; then
+          continue
+        fi
+        echo "$(interface_kind "$ifname")|$ifname|${cidr%/*}"
+      done
+  elif command -v ifconfig >/dev/null; then
+    local line ifname=""
+    ifconfig 2>/dev/null | while IFS= read -r line; do
+      if [[ "$line" =~ ^([A-Za-z0-9]+): ]]; then
+        ifname="${BASH_REMATCH[1]}"
+      elif [[ "$line" =~ inet\ ([0-9.]+) && "${BASH_REMATCH[1]}" != 127.* && "${BASH_REMATCH[1]}" != 169.254.* ]]; then
+        echo "$(interface_kind "$ifname")|$ifname|${BASH_REMATCH[1]}"
+      fi
+    done
+  fi
+}
+
+# Who can reach the Modbus server on an interface of this kind.
+kind_description() {
+  case "$1" in
+    Wi-Fi) echo "clients on this Wi-Fi network" ;;
+    Ethernet) echo "clients on this wired network" ;;
+    Virtual) echo "a virtual network (VM, container or VPN)" ;;
+    WSL) echo "WSL's virtual network: Windows on this PC only (127.0.0.1 also reaches it)" ;;
+    *) echo "clients on this network" ;;
+  esac
+}
+
+choose_modbus_bind() {
+  local current="${saved_bind:-$DEFAULT_BIND}"
+  local current_ip="${current%:*}" current_port="${current##*:}"
+  echo
+  echo "Modbus TCP address (where clients such as ModScan connect; --modbus-bind still overrides it at run time)"
+  local localhost_note="this computer only"
+  if $is_wsl; then
+    localhost_note="this computer only; Windows programs too (WSL forwards localhost)"
+  fi
+  local ips=(0.0.0.0 127.0.0.1)
+  local labels=("0.0.0.0        all interfaces: every network below and localhost; keeps working when addresses change"
+    "127.0.0.1      localhost: $localhost_note")
+  local kind ifname ip
+  while IFS='|' read -r kind ifname ip; do
+    ips+=("$ip")
+    labels+=("$(printf '%-14s %s (%s): %s' "$ip" "$kind" "$ifname" "$(kind_description "$kind")")")
+  done < <(network_addresses)
+  local i default_choice=""
+  for i in "${!ips[@]}"; do
+    if [[ "${ips[$i]}" == "$current_ip" ]]; then
+      default_choice=$((i + 1))
+    fi
+  done
+  # A saved address this computer no longer has (e.g. another network).
+  if [[ -z "$default_choice" ]]; then
+    ips+=("$current_ip")
+    labels+=("$(printf '%-14s %s' "$current_ip" "saved, but not an address of this computer now")")
+    default_choice=${#ips[@]}
+  fi
+  for i in "${!ips[@]}"; do
+    echo "  $((i + 1))) ${labels[$i]}"
+  done
+  if [[ ${#ips[@]} -gt 2 ]]; then
+    echo "  (an interface's address can change, e.g. with DHCP; 0.0.0.0 doesn't)"
+  fi
+  local choice
+  while true; do
+    choice="$(prompt "Choice" "$default_choice")"
+    if [[ "$choice" =~ ^[0-9]+$ ]] && ((choice >= 1 && choice <= ${#ips[@]})); then
+      break
+    fi
+    echo "Enter a number from 1 to ${#ips[@]}."
+  done
+  local port
+  while true; do
+    port="$(prompt "Port (502 is the Modbus TCP standard)" "$current_port")"
+    if [[ "$port" =~ ^[0-9]+$ ]] && ((port >= 1 && port <= 65535)); then
+      break
+    fi
+    echo "Enter a port from 1 to 65535."
+  done
+  modbus_bind="${ips[$((choice - 1))]}:$port"
+}
+
 if [[ -z "$can_interface" ]]; then
   if $ask; then
     choose_can_interface
@@ -245,6 +384,13 @@ if [[ -z "$modbus_map" ]]; then
     modbus_map="$DEFAULT_MAP"
   else
     die "several Modbus maps (${maps[*]}): choose one with --modbus-map"
+  fi
+fi
+if [[ -z "$modbus_bind" ]]; then
+  if $ask; then
+    choose_modbus_bind
+  else
+    modbus_bind="${saved_bind:-$DEFAULT_BIND}"
   fi
 fi
 
@@ -269,6 +415,23 @@ if [[ "$modbus_map" != none && "$modbus_map" != *.csv ]]; then
 fi
 if [[ "$modbus_map" != none && " ${maps[*]} " != *" $modbus_map "* ]]; then
   die "Modbus map '$modbus_map': no dbc/$modbus_map with a DBC file next to it (choose from: ${maps[*]} none)"
+fi
+# The address always includes the port.
+if [[ "$modbus_bind" =~ ^[0-9.]+$ || "$modbus_bind" =~ ^\[.*\]$ ]]; then
+  die "Modbus address '$modbus_bind': no port; add it, e.g. $modbus_bind:502"
+fi
+if [[ ! "$modbus_bind" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}:([0-9]{1,5})$ && ! "$modbus_bind" =~ ^\[[0-9A-Fa-f:.]+\]:([0-9]{1,5})$ ]]; then
+  die "Modbus address '$modbus_bind': expected an address and port, e.g. 0.0.0.0:502 or 127.0.0.1:502"
+fi
+bind_port="${modbus_bind##*:}"
+if ((bind_port < 1 || bind_port > 65535)); then
+  die "Modbus address '$modbus_bind': the port must be 1 to 65535"
+fi
+if $is_linux && ((bind_port < 1024)); then
+  echo
+  echo "note: on Linux, port $bind_port (below 1024) needs root or the CAP_NET_BIND_SERVICE capability, e.g."
+  echo "  sudo setcap 'cap_net_bind_service=+ep' target/release/can2modbus"
+  echo "  (again after each build), or run with --modbus-bind <address>:1502"
 fi
 
 # The desktop app on Linux needs the WebKitGTK/GTK development libraries
@@ -319,6 +482,7 @@ echo
 echo "Build options:"
 echo "  CAN interface : $can_interface"
 echo "  Modbus map    : $modbus_map"
+echo "  Modbus address: $modbus_bind"
 echo "  Desktop app   : $($build_app && echo yes || echo no)"
 if $ask; then
   answer="$(prompt "Build with these options? (y/n)" y)"
@@ -333,6 +497,7 @@ cat >"$OPTIONS_FILE" <<EOF
 # change them (or edit this file).
 CAN_INTERFACE=$can_interface
 MODBUS_MAP=$modbus_map
+MODBUS_BIND=$modbus_bind
 EOF
 echo "Saved to $OPTIONS_FILE."
 

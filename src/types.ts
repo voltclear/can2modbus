@@ -9,7 +9,7 @@ export interface BridgeConfig {
   canInterface: string;
   /** SLCAN bitrate in bit/s; `null` for the default (500000). */
   canBitrate: number | null;
-  /** Modbus server address, e.g. `127.0.0.1:502` (0.0.0.0 = all network interfaces). */
+  /** Modbus server address, e.g. `0.0.0.0:502` (all network interfaces) or `127.0.0.1:502`. */
   modbusBind: string;
 }
 

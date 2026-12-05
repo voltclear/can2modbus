@@ -13,18 +13,31 @@ how to run them is in the [README](README.md).
 
 ## Build options: CAN interface and Modbus map
 
-Two options are chosen at build time and compiled in:
+Three options are chosen at build time and compiled in:
 
 - **CAN interface**: the one the CLI and the app open by default
   (`--can-interface` still overrides it at run time, e.g. `sim` for a test);
 - **Modbus map**: which `dbc/<name>.csv` (with its `dbc/<name>.dbc`) is served
-  over Modbus, or `none` for the heartbeat registers only.
+  over Modbus, or `none` for the heartbeat registers only;
+- **Modbus address**: where the Modbus TCP server listens by default, always
+  as address and port, e.g. `0.0.0.0:502` (`--modbus-bind` still overrides it
+  at run time). The scripts offer:
+
+  | Address | Who can connect |
+  |---|---|
+  | `0.0.0.0` (all interfaces, the default) | every network the computer is on, and localhost; keeps working when addresses change |
+  | `127.0.0.1` (localhost) | programs on this computer only; in WSL, Windows programs too (WSL forwards localhost) |
+  | an interface's address, labelled Ethernet, Wi-Fi, WSL or Virtual (VM, container, VPN) | clients on that network only; the address can change (DHCP) |
+
+  then the port (502, the Modbus TCP standard, by default). On Linux, ports
+  below 1024 need root or `CAP_NET_BIND_SERVICE` (see the
+  [README](README.md#modbus-server)); `build.sh` says so.
 
 Every `dbc/<name>.dbc` needs its map file `dbc/<name>.csv`: if one is
 missing, the scripts stop before asking anything, with a notice naming it
 (write it first, see the [README](README.md#modbus-map)).
 `scripts/build.sh` (Linux, macOS) and `scripts/build.ps1` (Windows) ask for
-both, offering the serial ports and map files found, save the answers in
+all three, offering the serial ports, map files and network addresses found, save the answers in
 `build-options.env` (not committed; the next run offers them as defaults), and
 then, stopping at the first failure:
 
@@ -38,20 +51,22 @@ then, stopping at the first failure:
 
 ```bash
 scripts/build.sh
-scripts/build.sh --can-interface slcan --modbus-map inverter.csv --yes --no-app
+scripts/build.sh --can-interface slcan --modbus-map inverter.csv --modbus-bind 0.0.0.0:502 --yes --no-app
 ```
 
 ```powershell
 scripts\build.ps1
-scripts\build.ps1 -CanInterface slcan:COM5 -ModbusMap inverter.csv -Yes -NoApp
+scripts\build.ps1 -CanInterface slcan:COM5 -ModbusMap inverter.csv -ModbusBind 0.0.0.0:502 -Yes -NoApp
 ```
 
 Plain `cargo` commands use the saved options too. Without `build-options.env`
 the defaults are `can0` on Linux and `slcan` elsewhere, and `SimpBMS.csv` as
-the map (or the only map file, if `dbc/` has exactly one). `CAN2MODBUS_BUILD_CAN_INTERFACE` and
-`CAN2MODBUS_BUILD_MODBUS_MAP` override the file (e.g. in CI). An invalid
-choice stops the build with a message saying where the value came from. The
-startup log shows both (`Default CAN`, `Modbus map`).
+the map (or the only map file, if `dbc/` has exactly one), and
+`0.0.0.0:502` as the Modbus address. `CAN2MODBUS_BUILD_CAN_INTERFACE`,
+`CAN2MODBUS_BUILD_MODBUS_MAP` and `CAN2MODBUS_BUILD_MODBUS_BIND` override the
+file (e.g. in CI). An invalid choice stops the build with a message saying
+where the value came from. The startup log shows the CAN interface and map
+(`Default CAN`, `Modbus map`); `--help` shows the default Modbus address.
 
 ## Building by hand
 

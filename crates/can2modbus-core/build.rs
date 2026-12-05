@@ -168,6 +168,9 @@ const OPTIONS_FILE: &str = "build-options.env";
 /// Environment variables that override the file, e.g. for CI.
 const CAN_INTERFACE_ENV: &str = "CAN2MODBUS_BUILD_CAN_INTERFACE";
 const MODBUS_MAP_ENV: &str = "CAN2MODBUS_BUILD_MODBUS_MAP";
+const MODBUS_BIND_ENV: &str = "CAN2MODBUS_BUILD_MODBUS_BIND";
+/// The Modbus server address when none is chosen: all interfaces, port 502.
+const DEFAULT_MODBUS_BIND: &str = "0.0.0.0:502";
 /// The Modbus map when none is chosen and `dbc/` has several.
 const DEFAULT_MODBUS_MAP: &str = "SimpBMS.csv";
 
@@ -178,6 +181,10 @@ const DEFAULT_MODBUS_MAP: &str = "SimpBMS.csv";
 ///   `slcan:<port>`, or a simulator: `sim`, `bms-sim`, `inv-sim`. Only passed
 ///   on to the crate.
 /// - `MODBUS_MAP`: the map file below.
+/// - `MODBUS_BIND`: the default Modbus server address (`--modbus-bind` still
+///   overrides it at run time), always with the port, e.g. `0.0.0.0:502`,
+///   `127.0.0.1:502` or one network interface's address. Only passed on to the
+///   crate.
 struct BuildOptions {
     /// Modbus map file in `dbc/`, e.g. `SimpBMS.csv`; `None` = no Modbus map.
     modbus_map: Option<String>,
@@ -186,13 +193,15 @@ struct BuildOptions {
 impl BuildOptions {
     /// From the environment, else `build-options.env`, else the defaults:
     /// `can0` on Linux and `slcan` elsewhere; the map file if `dbc/` has only
-    /// one, else `DEFAULT_MODBUS_MAP`. Sets `CAN2MODBUS_DEFAULT_CAN_INTERFACE` and
-    /// `CAN2MODBUS_MODBUS_MAP_FILE` for the crate.
+    /// one, else `DEFAULT_MODBUS_MAP`; `DEFAULT_MODBUS_BIND`. Sets
+    /// `CAN2MODBUS_DEFAULT_CAN_INTERFACE`, `CAN2MODBUS_MODBUS_MAP_FILE` and
+    /// `CAN2MODBUS_DEFAULT_MODBUS_BIND` for the crate.
     fn read(root: &Path) -> Result<Self, Box<dyn Error>> {
         let path = root.join(OPTIONS_FILE);
         println!("cargo:rerun-if-changed={}", path.display());
         println!("cargo:rerun-if-env-changed={CAN_INTERFACE_ENV}");
         println!("cargo:rerun-if-env-changed={MODBUS_MAP_ENV}");
+        println!("cargo:rerun-if-env-changed={MODBUS_BIND_ENV}");
         let mut file = std::collections::BTreeMap::new();
         if let Ok(text) = fs::read_to_string(&path) {
             for (i, line) in text.lines().enumerate() {
@@ -268,6 +277,11 @@ impl BuildOptions {
         };
 
         println!("cargo:rustc-env=CAN2MODBUS_DEFAULT_CAN_INTERFACE={can_interface}");
+        let (modbus_bind, source) = get(MODBUS_BIND_ENV, "MODBUS_BIND")
+            .unwrap_or_else(|| (DEFAULT_MODBUS_BIND.to_string(), "the default".to_string()));
+        let modbus_bind = parse_modbus_bind(&modbus_bind)
+            .map_err(|e| format!("Modbus address `{modbus_bind}` ({source}): {e}"))?;
+        println!("cargo:rustc-env=CAN2MODBUS_DEFAULT_MODBUS_BIND={modbus_bind}");
         // `cfg(can2modbus_map = "inverter")` etc.: tests written for one map.
         println!("cargo::rustc-check-cfg=cfg(can2modbus_map, values(any()))");
         let stem = modbus_map
@@ -296,6 +310,23 @@ fn map_files(dbc_dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
         .collect();
     maps.sort();
     Ok(maps)
+}
+
+/// A Modbus server address with its port: `<IPv4>:<port>` or
+/// `[<IPv6>]:<port>`, the form `--modbus-bind` takes.
+fn parse_modbus_bind(value: &str) -> Result<std::net::SocketAddr, String> {
+    use std::net::{IpAddr, SocketAddr};
+    let value = value.trim();
+    if value.trim_matches(['[', ']']).parse::<IpAddr>().is_ok() {
+        return Err(format!("no port; add it, e.g. {value}:502"));
+    }
+    let address = value.parse::<SocketAddr>().map_err(|_| {
+        "expected an address and port, e.g. 0.0.0.0:502 or 127.0.0.1:502".to_string()
+    })?;
+    if address.port() == 0 {
+        return Err("port 0 would pick a random port; use e.g. 502".into());
+    }
+    Ok(address)
 }
 
 /// Same forms as `CanInterface::from_str`; SocketCAN only for Linux targets.

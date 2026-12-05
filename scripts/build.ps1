@@ -6,6 +6,9 @@ Chooses the build-time options, then checks, generates, tests and builds.
 1. CAN interface: the default the CLI and the app open (--can-interface still
    overrides it at run time).
 2. Modbus map: which dbc\<name>.csv (with its dbc\<name>.dbc) is compiled in.
+3. Modbus address: where the Modbus TCP server listens by default
+   (--modbus-bind still overrides it at run time), address and port: all
+   interfaces, localhost, or the address of one interface (Ethernet, Wi-Fi, ...).
 
 The choices are saved in build-options.env (not committed) and read by
 crates\can2modbus-core\build.rs; the saved ones are offered as defaults the
@@ -22,6 +25,11 @@ Same as scripts/build.sh on Linux and macOS.
 Default CAN interface: slcan (first CANable found), slcan:<port> (e.g.
 slcan:COM5), or a simulator: sim (sweeps the map's signals), bms-sim
 (SimpBMS), inv-sim (DTI HV500 inverter). SocketCAN (can0) is Linux only.
+
+.PARAMETER ModbusBind
+Default Modbus TCP address with its port: 0.0.0.0:502 (the default, all
+interfaces), 127.0.0.1:502 (this computer only) or one interface's address,
+e.g. 192.168.1.20:502.
 
 .PARAMETER ModbusMap
 Modbus map in dbc\, e.g. SimpBMS.csv (the default), or none.
@@ -41,6 +49,7 @@ scripts\build.ps1 -CanInterface sim -ModbusMap inverter.csv -Yes
 param(
     [string]$CanInterface = "",
     [string]$ModbusMap = "",
+    [string]$ModbusBind = "",
     [switch]$Yes,
     [switch]$NoApp
 )
@@ -104,6 +113,9 @@ if (Test-Path $OptionsFile) {
 }
 $savedCan = $saved["CAN_INTERFACE"]
 $savedMap = $saved["MODBUS_MAP"]
+$savedBind = $saved["MODBUS_BIND"]
+# The Modbus address when none is saved (as in build.rs).
+$DefaultBind = "0.0.0.0:502"
 
 # This script runs on Windows (or PowerShell on Linux/macOS).
 $onLinux = $false
@@ -244,6 +256,85 @@ if (-not $CanInterface) {
         $CanInterface = $platformDefault
     }
 }
+# The IPv4 addresses of this computer's network interfaces (not loopback or
+# link-local), with the kind of network: Wi-Fi, Ethernet, WSL or Virtual.
+function Get-NetworkAddresses {
+    if (-not (Get-Command Get-NetIPAddress -ErrorAction SilentlyContinue)) {
+        return @()
+    }
+    $result = @()
+    $addresses = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" } |
+        Sort-Object InterfaceIndex
+    foreach ($address in $addresses) {
+        $adapter = Get-NetAdapter -InterfaceIndex $address.InterfaceIndex -ErrorAction SilentlyContinue
+        $alias = $address.InterfaceAlias
+        $description = if ($adapter) { $adapter.InterfaceDescription } else { "" }
+        $kind = "Ethernet"
+        if ($alias -match "WSL") {
+            $kind = "WSL"
+        } elseif (-not $adapter -or $adapter.Virtual -or "$alias $description" -match "Hyper-V|vEthernet|VirtualBox|VMware|TAP|WireGuard|Tailscale|ZeroTier|VPN") {
+            $kind = "Virtual"
+        } elseif ($adapter.PhysicalMediaType -match "802\.11|Wireless" -or $alias -match "Wi-?Fi|Wireless|WLAN") {
+            $kind = "Wi-Fi"
+        }
+        $result += [pscustomobject]@{ Kind = $kind; Interface = $alias; Address = $address.IPAddress }
+    }
+    return $result
+}
+
+# Who can reach the Modbus server on an interface of this kind.
+function Get-KindDescription([string]$Kind) {
+    switch ($Kind) {
+        "Wi-Fi" { return "clients on this Wi-Fi network" }
+        "Ethernet" { return "clients on this wired network" }
+        "WSL" { return "the WSL virtual network: Linux in WSL on this PC" }
+        "Virtual" { return "a virtual network (VM, container or VPN)" }
+    }
+    return "clients on this network"
+}
+
+function Select-ModbusBind {
+    $current = if ($savedBind) { $savedBind } else { $DefaultBind }
+    $split = $current.LastIndexOf(":")
+    $currentIp = $current.Substring(0, $split)
+    $currentPort = $current.Substring($split + 1)
+    Write-Host ""
+    Write-Host "Modbus TCP address (where clients such as ModScan connect; --modbus-bind still overrides it at run time)"
+    $ips = @("0.0.0.0", "127.0.0.1")
+    $labels = @(
+        "0.0.0.0         all interfaces: every network below and localhost; keeps working when addresses change",
+        "127.0.0.1       localhost: this computer only"
+    )
+    foreach ($network in Get-NetworkAddresses) {
+        $ips += $network.Address
+        $labels += "{0,-15} {1} ({2}): {3}" -f $network.Address, $network.Kind, $network.Interface, (Get-KindDescription $network.Kind)
+    }
+    $default = [array]::IndexOf($ips, $currentIp) + 1
+    # A saved address this computer no longer has (e.g. another network).
+    if ($default -eq 0) {
+        $ips += $currentIp
+        $labels += "{0,-15} saved, but not an address of this computer now" -f $currentIp
+        $default = $ips.Count
+    }
+    for ($i = 0; $i -lt $ips.Count; $i++) {
+        Write-Host "  $($i + 1)) $($labels[$i])"
+    }
+    if ($ips.Count -gt 2) {
+        Write-Host "  (an interface's address can change, e.g. with DHCP; 0.0.0.0 doesn't)"
+    }
+    $choice = Read-Choice $ips.Count $default
+    while ($true) {
+        $port = Read-Answer "Port (502 is the Modbus TCP standard)" $currentPort
+        $number = 0
+        if ([int]::TryParse($port, [ref]$number) -and $number -ge 1 -and $number -le 65535) {
+            break
+        }
+        Write-Host "Enter a port from 1 to 65535."
+    }
+    return "$($ips[$choice - 1]):$number"
+}
+
 if (-not $ModbusMap) {
     if ($Ask) {
         $ModbusMap = Select-ModbusMap
@@ -257,6 +348,15 @@ if (-not $ModbusMap) {
         $ModbusMap = $DefaultMap
     } else {
         Fail "several Modbus maps ($($maps -join ', ')): choose one with -ModbusMap"
+    }
+}
+if (-not $ModbusBind) {
+    if ($Ask) {
+        $ModbusBind = Select-ModbusBind
+    } elseif ($savedBind) {
+        $ModbusBind = $savedBind
+    } else {
+        $ModbusBind = $DefaultBind
     }
 }
 
@@ -281,6 +381,22 @@ if ($ModbusMap -ne "none" -and $maps -notcontains $ModbusMap) {
     Fail "Modbus map '$ModbusMap': no dbc\$ModbusMap with a DBC file next to it (choose from: $($maps -join ', '), none)"
 }
 
+# The address always includes the port.
+if ($ModbusBind -match '^[0-9.]+$' -or $ModbusBind -match '^\[.*\]$') {
+    Fail "Modbus address '$ModbusBind': no port; add it, e.g. $($ModbusBind):502"
+}
+if ($ModbusBind -notmatch '^([0-9]{1,3}\.){3}[0-9]{1,3}:([0-9]{1,5})$' -and $ModbusBind -notmatch '^\[[0-9A-Fa-f:.]+\]:([0-9]{1,5})$') {
+    Fail "Modbus address '$ModbusBind': expected an address and port, e.g. 0.0.0.0:502 or 127.0.0.1:502"
+}
+$bindPort = [int]$ModbusBind.Substring($ModbusBind.LastIndexOf(":") + 1)
+if ($bindPort -lt 1 -or $bindPort -gt 65535) {
+    Fail "Modbus address '$ModbusBind': the port must be 1 to 65535"
+}
+if (-not $ModbusBind.StartsWith("127.0.0.1:") -and -not $onLinux) {
+    Write-Host ""
+    Write-Host "note: Windows asks to allow the program through the firewall the first time it listens on the network."
+}
+
 $simMap = Get-SimulatorMap $CanInterface
 if ($simMap -and $ModbusMap -ne $simMap) {
     Write-Host ""
@@ -292,6 +408,7 @@ Write-Host ""
 Write-Host "Build options:"
 Write-Host "  CAN interface : $CanInterface"
 Write-Host "  Modbus map    : $ModbusMap"
+Write-Host "  Modbus address: $ModbusBind"
 Write-Host "  Desktop app   : $(if ($buildApp) { 'yes' } else { 'no' })"
 if ($Ask) {
     $answer = Read-Answer "Build with these options? (y/n)" "y"
@@ -306,6 +423,7 @@ $content = @(
     "# change them (or edit this file)."
     "CAN_INTERFACE=$CanInterface"
     "MODBUS_MAP=$ModbusMap"
+    "MODBUS_BIND=$ModbusBind"
 )
 # UTF-8 without a byte order mark, \n line ends (as build.sh writes it).
 [IO.File]::WriteAllText((Join-Path (Get-Location) $OptionsFile), ($content -join "`n") + "`n")

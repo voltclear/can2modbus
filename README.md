@@ -120,10 +120,14 @@ the matching map; with another map the program warns at startup.
 
 ## Modbus server
 
-By default the bridge serves Modbus TCP on **`127.0.0.1:502`** (the standard
-Modbus port), so only clients on the same computer can connect (to `127.0.0.1`,
-port 502). To accept clients from the network, listen on all interfaces with
-`--modbus-bind 0.0.0.0:502`; clients then connect to the computer's IP address.
+By default the bridge serves Modbus TCP on **`0.0.0.0:502`**: every network
+interface, on the standard Modbus port, so clients connect to the computer's IP
+address (or `127.0.0.1` on the same computer). To accept only clients on the
+same computer, use `--modbus-bind 127.0.0.1:502`. The address always includes
+the port. The default address is chosen at build time: the build scripts offer
+localhost, all interfaces, and the address of each network interface
+(Ethernet, Wi-Fi, ...); see
+[Building](BUILD.md#build-options-can-interface-and-modbus-map).
 
 **Ports below 1024 on Linux**, including the default 502,
 are privileged: as a normal user, starting the server fails with "Permission

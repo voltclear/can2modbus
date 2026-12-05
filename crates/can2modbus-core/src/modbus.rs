@@ -24,7 +24,7 @@
 use crate::{debug, info, warning};
 use serde::Serialize;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -35,10 +35,16 @@ use tokio_modbus::{ExceptionCode, Request, Response};
 
 /// Default port: the standard Modbus TCP port.
 pub const DEFAULT_PORT: u16 = 502;
-/// Default address: this computer only (loopback), port 502. Use `0.0.0.0` to
-/// accept clients from the network.
-pub const DEFAULT_BIND: SocketAddr =
-    SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), DEFAULT_PORT);
+/// Default address, chosen at build time (`MODBUS_BIND` in
+/// `build-options.env`, see `scripts/build.sh`): `0.0.0.0:502` (every
+/// network interface) unless chosen otherwise, e.g. `127.0.0.1:502` for this
+/// computer only. `--modbus-bind` still overrides it at run time.
+pub const DEFAULT_BIND_TEXT: &str = env!("CAN2MODBUS_DEFAULT_MODBUS_BIND");
+
+/// [`DEFAULT_BIND_TEXT`] as an address.
+pub fn default_bind() -> SocketAddr {
+    DEFAULT_BIND_TEXT.parse().expect("checked by build.rs")
+}
 /// Input registers `SEQUENCE_REGISTER` and `SEQUENCE_REGISTER + 1`: sequence
 /// number of the latest heartbeat (u32, high word first).
 pub const SEQUENCE_REGISTER: u16 = 0;
@@ -394,6 +400,7 @@ fn bind_error(bind: SocketAddr, e: io::Error) -> io::Error {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+    use std::net::Ipv4Addr;
     use std::net::TcpStream;
 
     #[test]

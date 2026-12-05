@@ -81,7 +81,7 @@ impl Default for BridgeConfig {
                 .parse()
                 .expect("valid default interface"),
             can_bitrate: None,
-            modbus_bind: modbus::DEFAULT_BIND,
+            modbus_bind: modbus::default_bind(),
         }
     }
 }
@@ -89,7 +89,7 @@ impl Default for BridgeConfig {
 impl BridgeConfig {
     /// Defaults, overridden by the environment ([`CAN_INTERFACE_ENV`],
     /// [`CAN_BITRATE_ENV`], [`MODBUS_BIND_ENV`]) and then by
-    /// `--can-interface <IF>`, `--can-bitrate <BPS>` and `--modbus-bind <ADDR>`
+    /// `--can-interface <IF>`, `--can-bitrate <BPS>` and `--modbus-bind <ADDR:PORT>`
     /// in `args`. Other arguments are ignored. For the desktop app; the CLI
     /// parses its options with clap.
     pub fn from_args_and_env(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
@@ -123,7 +123,7 @@ impl BridgeConfig {
         }
         if let Some(bind) = modbus_bind {
             config.modbus_bind = bind.parse().map_err(|_| {
-                format!("invalid Modbus address `{bind}` (expected e.g. 127.0.0.1:502)")
+                format!("invalid Modbus address `{bind}` (expected an address and port, e.g. 0.0.0.0:502)")
             })?;
         }
         Ok(config)
