@@ -214,6 +214,9 @@ The payload is the protobuf message `Heartbeat` from
 | `serial_number`   | `uint32` | `0`            | `--serial-number`            |
 | `sequence_number` | `uint32` | starts at `0`  | +1 per packet, wraps at 2³²  |
 | `modbus_addr`     | `string` | `""`           | Modbus server address, e.g. `0.0.0.0:1502`; empty while it isn't running |
+| `can_interface`   | `string` | as configured  | CAN interface, e.g. `can0`, `slcan:/dev/ttyACM0`, `bms-sim` |
+| `modbus_bind`     | `string` | as configured  | Modbus address it is configured for, e.g. `0.0.0.0:502`, even while the server isn't running |
+| `dbc`             | `string` | as built       | DBC file of the Modbus map, e.g. `SimpBMS.dbc`; empty without a map |
 
 A Modbus client can find the service from the heartbeat: connect to the
 packet's source IP on the port in `modbus_addr` (`0.0.0.0` or `::` means the

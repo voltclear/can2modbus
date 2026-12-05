@@ -218,10 +218,13 @@ fn print_packet(packet: &ReceivedPacket, json: bool) {
                 "serialNumber": hb.serial_number,
                 "sequenceNumber": hb.sequence_number,
                 "modbusAddr": hb.modbus_addr,
+                "canInterface": hb.can_interface,
+                "modbusBind": hb.modbus_bind,
+                "dbc": hb.dbc,
             })
         ),
         Ok(hb) => println!(
-            "{} from {}  service={} serial={} seq={} modbus={}",
+            "{} from {}  service={} serial={} seq={} modbus={} can={} bind={} dbc={}",
             time_of_day(received_at_ms),
             packet.source,
             hb.service_name,
@@ -231,6 +234,13 @@ fn print_packet(packet: &ReceivedPacket, json: bool) {
                 "down"
             } else {
                 hb.modbus_addr.as_str()
+            },
+            hb.can_interface,
+            hb.modbus_bind,
+            if hb.dbc.is_empty() {
+                "none"
+            } else {
+                hb.dbc.as_str()
             }
         ),
         Err(e) => warning!(
@@ -313,7 +323,9 @@ fn run(args: &Args, stop: &Receiver<()>, deadline: Option<Instant>) -> ExitCode 
         serial_number: args.serial_number,
         port: args.heartbeat_port,
         interface: args.heartbeat_interface,
-    };
+        ..HeartbeatConfig::default()
+    }
+    .describe(bridge.config());
     let (addr_bridge, sent_bridge) = (Arc::clone(&bridge), Arc::clone(&bridge));
     let heartbeat = match HeartbeatSender::start_with(
         config,

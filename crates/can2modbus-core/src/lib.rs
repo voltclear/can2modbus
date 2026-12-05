@@ -44,6 +44,14 @@ pub const BUILD_DATE: &str = env!("CAN2MODBUS_BUILD_DATE");
 /// `build-options.env`): e.g. `database/SimpBMS.csv`, or `none`.
 pub const MODBUS_MAP_FILE: &str = env!("CAN2MODBUS_MODBUS_MAP_FILE");
 
+/// The DBC file of the Modbus map compiled in, e.g. `SimpBMS.dbc`; `None` if
+/// the build has no map.
+pub fn dbc_file() -> Option<String> {
+    let map = MODBUS_MAP_FILE.strip_suffix(".csv")?;
+    let name = map.rsplit(['/', '\\']).next().unwrap_or(map);
+    Some(format!("{name}.dbc"))
+}
+
 /// Bridge configuration.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -487,6 +495,21 @@ mod tests {
         assert!(!status.can_connected);
         assert!(status.can_error.unwrap().contains("/no/such/port"));
         assert_eq!(status.errors, 1);
+    }
+
+    #[test]
+    fn dbc_file_names_the_maps_dbc() {
+        match dbc_file() {
+            None => assert_eq!(MODBUS_MAP_FILE, "none"),
+            Some(dbc) => {
+                let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../database");
+                assert!(dir.join(&dbc).is_file(), "{dbc}");
+                assert_eq!(
+                    MODBUS_MAP_FILE,
+                    format!("database/{}", dbc.replace(".dbc", ".csv"))
+                );
+            }
+        }
     }
 
     #[test]

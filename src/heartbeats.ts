@@ -5,8 +5,14 @@ import type { Backend, WsMessage } from "./types";
 
 const log = createLogger("heartbeats");
 
-const MAX_ROWS = 20;
 const RECONNECT_MS = 2000;
+/**
+ * The service sends a heartbeat every second; after this long without one the
+ * latest is shown greyed out, as it may be out of date.
+ */
+export const HEARTBEAT_STALE_MS = 3000;
+/** How often the age of the latest heartbeat is updated. */
+const AGE_UPDATE_MS = 500;
 
 type HeartbeatMessage = Extract<WsMessage, { type: "heartbeat" }>;
 
@@ -15,15 +21,6 @@ function formatTime(ms: number): string {
   const d = new Date(ms);
   const pad = (n: number, w = 2) => String(n).padStart(w, "0");
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
-}
-
-function cell(text: string, className?: string): HTMLTableCellElement {
-  const td = document.createElement("td");
-  td.textContent = text;
-  if (className) {
-    td.className = className;
-  }
-  return td;
 }
 
 /** Called with every heartbeat that could be decoded. */
@@ -40,38 +37,76 @@ function decode(msg: HeartbeatMessage): Heartbeat | Error {
   }
 }
 
-function row(
-  msg: HeartbeatMessage,
-  hb: Heartbeat | Error,
-  receivedAtMs: number,
-): HTMLTableRowElement {
-  const tr = document.createElement("tr");
-  tr.append(cell(formatTime(receivedAtMs)));
-  if (hb instanceof Error) {
-    const td = cell(`Undecodable packet (${msg.payload.length} bytes): ${hb.message}`, "error");
-    td.colSpan = 4;
-    tr.append(td);
-  } else {
-    tr.append(
-      cell(hb.serviceName),
-      cell(String(hb.serialNumber), "num"),
-      cell(String(hb.sequenceNumber), "num"),
-      cell(hb.modbusAddr || "not running", "mono"),
-    );
+/** `modbus_addr` while the server listens, else the configured `modbus_bind`. */
+function modbusText(hb: Heartbeat): string {
+  if (hb.modbusAddr) {
+    return `${hb.modbusAddr} (listening)`;
   }
-  if (msg.multicastError) {
-    log.debug("heartbeat with multicast error:", msg.multicastError);
-    tr.title = `Multicast send failed: ${msg.multicastError}`;
-    tr.classList.add("failed");
+  if (hb.modbusBind) {
+    return `${hb.modbusBind} (not running)`;
   }
-  return tr;
+  return "not running";
+}
+
+/** The latest heartbeat, shown as a list of its fields. */
+class LatestHeartbeat {
+  private readonly list = document.getElementById("hb-latest")!;
+  private readonly empty = document.getElementById("hb-empty")!;
+  private readonly received = document.getElementById("hb-received")!;
+  private receivedAtMs: number | null = null;
+
+  constructor() {
+    setInterval(() => this.updateAge(), AGE_UPDATE_MS);
+  }
+
+  show(msg: HeartbeatMessage, hb: Heartbeat | Error, receivedAtMs: number): void {
+    this.receivedAtMs = receivedAtMs;
+    const set = (id: string, text: string) => {
+      document.getElementById(id)!.textContent = text;
+    };
+    if (hb instanceof Error) {
+      set("hb-service", `undecodable packet (${msg.payload.length} bytes): ${hb.message}`);
+      for (const id of ["hb-sequence", "hb-can", "hb-modbus", "hb-dbc"]) {
+        set(id, "—");
+      }
+    } else {
+      set("hb-service", `${hb.serviceName}, serial ${hb.serialNumber}`);
+      set("hb-sequence", String(hb.sequenceNumber));
+      set("hb-can", hb.canInterface || "—");
+      set("hb-modbus", modbusText(hb));
+      set("hb-dbc", hb.dbc || "none (no Modbus map)");
+    }
+    const failed = msg.multicastError !== null || hb instanceof Error;
+    this.list.classList.toggle("failed", failed);
+    this.list.title = msg.multicastError ? `Multicast send failed: ${msg.multicastError}` : "";
+    if (msg.multicastError) {
+      log.debug("heartbeat with multicast error:", msg.multicastError);
+    }
+    this.list.hidden = false;
+    this.empty.hidden = true;
+    this.updateAge();
+  }
+
+  /** Greys the heartbeat out once it is older than `HEARTBEAT_STALE_MS`. */
+  private updateAge(): void {
+    if (this.receivedAtMs === null) {
+      return;
+    }
+    const age = Date.now() - this.receivedAtMs;
+    const stale = age > HEARTBEAT_STALE_MS;
+    this.list.classList.toggle("stale", stale);
+    const time = formatTime(this.receivedAtMs);
+    this.received.textContent = stale
+      ? `${time} (none since, ${Math.round(age / 1000)} s ago)`
+      : time;
+  }
 }
 
 /**
- * Connects to the service's WebSocket and shows the heartbeats it sends,
- * newest first, with the time the UI received them. Every message is also
- * passed to `onMessage`. Reconnects automatically, e.g. when the service is
- * started after the page.
+ * Connects to the service's WebSocket and shows the latest heartbeat it sent,
+ * with the time the UI received it, greyed out when no heartbeat has come for
+ * a while. Every message is also passed to `onMessage`. Reconnects
+ * automatically, e.g. when the service is started after the page.
  */
 export async function startHeartbeatView(
   backend: Backend,
@@ -82,8 +117,7 @@ export async function startHeartbeatView(
   const group = document.getElementById("hb-group")!;
   const connection = document.getElementById("hb-connection")!;
   const errorEl = document.getElementById("hb-error")!;
-  const body = document.querySelector<HTMLTableSectionElement>("#heartbeats tbody")!;
-  const empty = document.getElementById("hb-empty")!;
+  const latest = new LatestHeartbeat();
 
   const problems = [
     info.senderError && `Sending heartbeats failed: ${info.senderError}`,
@@ -139,11 +173,7 @@ export async function startHeartbeatView(
         } else if (onHeartbeat) {
           onHeartbeat(hb, receivedAtMs);
         }
-        empty.hidden = true;
-        body.prepend(row(msg, hb, receivedAtMs));
-        while (body.rows.length > MAX_ROWS) {
-          body.deleteRow(-1);
-        }
+        latest.show(msg, hb, receivedAtMs);
       }
     };
 

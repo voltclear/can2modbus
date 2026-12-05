@@ -43,6 +43,12 @@ pub struct HeartbeatConfig {
     pub port: u16,
     /// Network interface index to send on / join the group on. 0 lets the OS choose.
     pub interface: u32,
+    /// Sent as `can_interface`, e.g. `can0`; see [`Self::describe`].
+    pub can_interface: String,
+    /// Sent as `modbus_bind`, the configured Modbus address, e.g. `0.0.0.0:502`.
+    pub modbus_bind: String,
+    /// Sent as `dbc`, the DBC file of the Modbus map, e.g. `SimpBMS.dbc`.
+    pub dbc: String,
 }
 
 impl Default for HeartbeatConfig {
@@ -52,7 +58,21 @@ impl Default for HeartbeatConfig {
             serial_number: 0,
             port: DEFAULT_PORT,
             interface: 0,
+            can_interface: String::new(),
+            modbus_bind: String::new(),
+            dbc: String::new(),
         }
+    }
+}
+
+impl HeartbeatConfig {
+    /// Fills `can_interface`, `modbus_bind` and `dbc` from the bridge's
+    /// configuration and the Modbus map compiled in.
+    pub fn describe(mut self, bridge: &crate::BridgeConfig) -> Self {
+        self.can_interface = bridge.can_interface.to_string();
+        self.modbus_bind = bridge.modbus_bind.to_string();
+        self.dbc = crate::dbc_file().unwrap_or_default();
+        self
     }
 }
 
@@ -145,6 +165,9 @@ impl HeartbeatSender {
                         serial_number: config.serial_number,
                         sequence_number,
                         modbus_addr: modbus_addr().map(|a| a.to_string()).unwrap_or_default(),
+                        can_interface: config.can_interface.clone(),
+                        modbus_bind: config.modbus_bind.clone(),
+                        dbc: config.dbc.clone(),
                     }
                     .encode_to_vec();
                     let sent_at = SystemTime::now();
@@ -302,6 +325,9 @@ mod tests {
             serial_number: 42,
             sequence_number: u32::MAX,
             modbus_addr: "0.0.0.0:1502".into(),
+            can_interface: "bms-sim".into(),
+            modbus_bind: "0.0.0.0:1502".into(),
+            dbc: "SimpBMS.dbc".into(),
         };
         assert_eq!(
             Heartbeat::decode(hb.encode_to_vec().as_slice()).unwrap(),

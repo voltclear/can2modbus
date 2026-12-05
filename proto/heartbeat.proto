@@ -22,4 +22,13 @@ message Heartbeat {
   // means every network interface: connect to the heartbeat's source IP on
   // this port.
   string modbus_addr = 4;
+  // CAN interface the bridge uses, e.g. "can0", "slcan:/dev/ttyACM0" or
+  // "bms-sim" (a simulator).
+  string can_interface = 5;
+  // Address the Modbus TCP server is configured to listen on, e.g.
+  // "0.0.0.0:502"; set even while the server isn't running (see modbus_addr).
+  string modbus_bind = 6;
+  // DBC file whose signals are mapped to Modbus, e.g. "SimpBMS.dbc"; empty if
+  // the build has no Modbus map.
+  string dbc = 7;
 }
