@@ -1,5 +1,5 @@
 //! Tests with the map compiled in, whichever it is (`none` included). The
-//! tests in `tests/inverter.rs` pin down exact values for `dbc/inverter.csv`,
+//! tests in `tests/inverter.rs` pin down exact values for `database/inverter.csv`,
 //! the map with every table; CI runs them with
 //! `CAN2MODBUS_BUILD_MODBUS_MAP=inverter.csv cargo test -p can2modbus-core`.
 

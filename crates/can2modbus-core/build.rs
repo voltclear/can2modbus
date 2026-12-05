@@ -1,9 +1,9 @@
 //! - Generates Rust types from `proto/heartbeat.proto` with prost.
-//! - Generates Rust code from every `dbc/*.dbc` file with dbc-codegen into
+//! - Generates Rust code from every `database/*.dbc` file with dbc-codegen into
 //!   `src/can_messages/generated/` (not committed).
 //! - Reads the build options (see [`BuildOptions`]): the default CAN interface
-//!   and the Modbus map file, chosen with `scripts/build.sh` / `build.ps1`.
-//! - Checks the selected Modbus map file `dbc/<name>.csv` against its DBC file
+//!   and the Modbus map file, chosen with `scripts/config.sh` / `config.ps1`.
+//! - Checks the selected Modbus map file `database/<name>.csv` against its DBC file
 //!   and generates `src/modbus_map/generated/` from it (see
 //!   `build/modbus_map.rs`).
 //! - Records the git commit and build date for the startup log line
@@ -39,7 +39,7 @@ fn compile_protos(manifest_dir: &Path) -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
-/// For every `dbc/*.dbc` file, generates into `src/can_messages/generated/`:
+/// For every `database/*.dbc` file, generates into `src/can_messages/generated/`:
 /// - `<name>.rs`: the Rust code (dbc-codegen), used as `can_messages::<name>`;
 /// - `<name>_tests.rs`: round-trip tests for every message in it, so each DBC
 ///   file is tested by `cargo test` without writing tests by hand;
@@ -47,7 +47,7 @@ fn compile_protos(manifest_dir: &Path) -> Result<(), Box<dyn std::error::Error>>
 /// plus a `mod.rs` declaring them. Everything in `generated/` is produced here,
 /// and only rewritten when its content changes.
 fn generate_dbc_code(manifest_dir: &Path, options: &BuildOptions) -> Result<(), Box<dyn Error>> {
-    let dbc_dir = manifest_dir.join("../../dbc");
+    let dbc_dir = manifest_dir.join("../../database");
     let out_dir = manifest_dir.join("src/can_messages/generated");
     // Directories: re-run when any file in them is added, changed or removed.
     println!("cargo:rerun-if-changed={}", dbc_dir.display());
@@ -68,7 +68,7 @@ fn generate_dbc_code(manifest_dir: &Path, options: &BuildOptions) -> Result<(), 
     let mut generated_files = BTreeSet::new();
     let mut read_files = Vec::new();
     let mut mod_rs = String::from(
-        "//! Rust code generated from `dbc/*.dbc` by `build.rs` (dbc-codegen).\n\
+        "//! Rust code generated from `database/*.dbc` by `build.rs` (dbc-codegen).\n\
          //! Do not edit: regenerated on every build, and not committed.\n",
     );
 
@@ -103,7 +103,7 @@ fn generate_dbc_code(manifest_dir: &Path, options: &BuildOptions) -> Result<(), 
         });
         generated_files.insert(module.clone());
         mod_rs.push_str(&format!(
-            "\n/// Generated from `dbc/{file_name}`.\n\
+            "\n/// Generated from `database/{file_name}`.\n\
              #[rustfmt::skip]\n\
              #[allow(clippy::all, clippy::pedantic, dead_code, unused)]\n\
              pub mod {module};\n"
@@ -116,7 +116,7 @@ fn generate_dbc_code(manifest_dir: &Path, options: &BuildOptions) -> Result<(), 
             write_if_changed(&out_dir.join(format!("{tests_module}.rs")), &tests)?;
             generated_files.insert(tests_module.clone());
             mod_rs.push_str(&format!(
-                "\n/// Generated round-trip tests for `dbc/{file_name}`.\n\
+                "\n/// Generated round-trip tests for `database/{file_name}`.\n\
                  #[cfg(test)]\n\
                  mod {tests_module};\n"
             ));
@@ -162,8 +162,8 @@ fn generate_dbc_code(manifest_dir: &Path, options: &BuildOptions) -> Result<(), 
     Ok(())
 }
 
-/// File with the build options, written by `scripts/build.sh` / `build.ps1`
-/// (not committed): `KEY=value` lines, `#` comments.
+/// File with the build options, written by `scripts/config.sh` / `config.ps1`:
+/// `KEY=value` lines, `#` comments.
 const OPTIONS_FILE: &str = "build-options.env";
 /// Environment variables that override the file, e.g. for CI.
 const CAN_INTERFACE_ENV: &str = "CAN2MODBUS_BUILD_CAN_INTERFACE";
@@ -171,7 +171,7 @@ const MODBUS_MAP_ENV: &str = "CAN2MODBUS_BUILD_MODBUS_MAP";
 const MODBUS_BIND_ENV: &str = "CAN2MODBUS_BUILD_MODBUS_BIND";
 /// The Modbus server address when none is chosen: all interfaces, port 502.
 const DEFAULT_MODBUS_BIND: &str = "0.0.0.0:502";
-/// The Modbus map when none is chosen and `dbc/` has several.
+/// The Modbus map when none is chosen and `database/` has several.
 const DEFAULT_MODBUS_MAP: &str = "SimpBMS.csv";
 
 /// Choices made at build time, compiled into the binaries.
@@ -186,13 +186,13 @@ const DEFAULT_MODBUS_MAP: &str = "SimpBMS.csv";
 ///   `127.0.0.1:502` or one network interface's address. Only passed on to the
 ///   crate.
 struct BuildOptions {
-    /// Modbus map file in `dbc/`, e.g. `SimpBMS.csv`; `None` = no Modbus map.
+    /// Modbus map file in `database/`, e.g. `SimpBMS.csv`; `None` = no Modbus map.
     modbus_map: Option<String>,
 }
 
 impl BuildOptions {
     /// From the environment, else `build-options.env`, else the defaults:
-    /// `can0` on Linux and `slcan` elsewhere; the map file if `dbc/` has only
+    /// `can0` on Linux and `slcan` elsewhere; the map file if `database/` has only
     /// one, else `DEFAULT_MODBUS_MAP`; `DEFAULT_MODBUS_BIND`. Sets
     /// `CAN2MODBUS_DEFAULT_CAN_INTERFACE`, `CAN2MODBUS_MODBUS_MAP_FILE` and
     /// `CAN2MODBUS_DEFAULT_MODBUS_BIND` for the crate.
@@ -240,13 +240,15 @@ impl BuildOptions {
         check_can_interface(&can_interface, &target_os)
             .map_err(|e| format!("CAN interface `{can_interface}` ({source}): {e}"))?;
 
-        let dbc_dir = root.join("dbc");
+        let dbc_dir = root.join("database");
         let maps = map_files(&dbc_dir)?;
         let modbus_map = match get(MODBUS_MAP_ENV, "MODBUS_MAP") {
             Some((v, _)) if v == "none" => None,
             Some((v, source)) => {
-                // Accept `SimpBMS`, `SimpBMS.csv` and `dbc/SimpBMS.csv`.
-                let name = v.trim_start_matches("dbc/").trim_start_matches("dbc\\");
+                // Accept `SimpBMS`, `SimpBMS.csv` and `database/SimpBMS.csv`.
+                let name = v
+                    .trim_start_matches("database/")
+                    .trim_start_matches("database\\");
                 let name = if name.ends_with(".csv") {
                     name.to_string()
                 } else {
@@ -254,7 +256,7 @@ impl BuildOptions {
                 };
                 if !maps.contains(&name) {
                     return Err(format!(
-                        "Modbus map `{v}` ({source}): no dbc/{name} with a DBC file next to it \
+                        "Modbus map `{v}` ({source}): no database/{name} with a DBC file next to it \
                          (choose from: {}, none)",
                         maps.join(", ")
                     )
@@ -268,8 +270,8 @@ impl BuildOptions {
             }
             None => {
                 return Err(format!(
-                    "several Modbus map files ({}): choose one with scripts/build.sh or \
-                     scripts/build.ps1 (or set {MODBUS_MAP_ENV})",
+                    "several Modbus map files ({}): choose one with scripts/config.sh or \
+                     scripts/config.ps1 (or set {MODBUS_MAP_ENV})",
                     maps.join(", ")
                 )
                 .into())
@@ -292,13 +294,13 @@ impl BuildOptions {
             "cargo:rustc-env=CAN2MODBUS_MODBUS_MAP_FILE={}",
             modbus_map
                 .as_ref()
-                .map_or("none".to_string(), |m| format!("dbc/{m}"))
+                .map_or("none".to_string(), |m| format!("database/{m}"))
         );
         Ok(Self { modbus_map })
     }
 }
 
-/// Map files `dbc/<name>.csv` that have a `dbc/<name>.dbc`, sorted.
+/// Map files `database/<name>.csv` that have a `database/<name>.dbc`, sorted.
 fn map_files(dbc_dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
     let mut maps: Vec<String> = fs::read_dir(dbc_dir)
         .map_err(|e| format!("cannot read {}: {e}", dbc_dir.display()))?
@@ -424,13 +426,13 @@ fn sanitize_dbc(file_name: &str, content: &str) -> String {
     }
     if !ranges.is_empty() {
         println!(
-            "cargo:warning=dbc/{file_name}: changed signal ranges for dbc-codegen (unset, or more than the signal can hold): {}",
+            "cargo:warning=database/{file_name}: changed signal ranges for dbc-codegen (unset, or more than the signal can hold): {}",
             ranges.join(", ")
         );
     }
     if !values.is_empty() {
         println!(
-            "cargo:warning=dbc/{file_name}: ignored value names of 1-bit signals (dbc-codegen can't use them): {}",
+            "cargo:warning=database/{file_name}: ignored value names of 1-bit signals (dbc-codegen can't use them): {}",
             values.into_iter().collect::<Vec<_>>().join(", ")
         );
     }
@@ -501,7 +503,7 @@ fn message_types(code: &str) -> Vec<String> {
 /// alternate `Debug` output), and payloads of the wrong size are rejected.
 fn generate_tests(module: &str, file_name: &str, messages: &[String]) -> String {
     let mut out = format!(
-        "//! Round-trip tests for every message in `dbc/{file_name}`.\n\
+        "//! Round-trip tests for every message in `database/{file_name}`.\n\
          //! Generated by `build.rs`; do not edit.\n\
          \n\
          use super::{module}::*;\n\

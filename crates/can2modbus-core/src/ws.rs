@@ -73,7 +73,7 @@ pub enum WsMessage {
     },
 }
 
-/// The Modbus map, as generated from `dbc/*.csv`.
+/// The Modbus map, as generated from `database/*.csv`.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MapInfo {

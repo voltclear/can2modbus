@@ -18,9 +18,10 @@ A CAN to Modbus bridge written in Rust. It ships two ways:
 Cargo.toml                 Rust workspace (version + repository URL live here)
 proto/heartbeat.proto      Heartbeat packet definition (Rust + TS are generated from it)
 buf.gen.yaml               TypeScript code generation config (-> src/gen/)
-dbc/*.dbc                  CAN databases (Rust is generated from them)
-dbc/*.csv                  Modbus maps, one per DBC file (see Modbus map)
-scripts/build.sh, .ps1     choose the build options, then check, test and build (BUILD.md)
+database/*.dbc                  CAN databases (Rust is generated from them)
+database/*.csv                  Modbus maps, one per DBC file (see Modbus map)
+scripts/config.sh, .ps1    choose the build options, generate the code, run the tests (BUILD.md)
+scripts/build.sh, .ps1     build with those options (BUILD.md)
 crates/can2modbus-core/    Bridge, CAN backends, Modbus server, heartbeat and logging, shared by the CLI and the app
 crates/can2modbus-cli/     `can2modbus` binary
 src-tauri/                 Tauri app (Rust side: commands exposing the bridge)
@@ -147,12 +148,12 @@ allow the program through the firewall when listening on the network).
 
 Which DBC signals the Modbus server serves, and where, is defined per DBC
 file in a **map file** with the same name and the extension `.csv`, in the same
-directory: `dbc/SimpBMS.csv` maps signals of `dbc/SimpBMS.dbc`. Only the
+directory: `database/SimpBMS.csv` maps signals of `database/SimpBMS.dbc`. Only the
 signals listed are mapped. One map file is compiled in, chosen at build time
 (see [Building](BUILD.md#build-options-can-interface-and-modbus-map)); only that one is
 checked. A map file without a DBC file fails the build. The bundled DBC files,
 where they come from and the register layout of each map are listed in
-[dbc/RESOURCE.md](dbc/RESOURCE.md).
+[database/README.md](database/README.md).
 
 ```csv
 table,address,signal,type,scale,word_order,description,sim
@@ -184,7 +185,7 @@ then every `GenMsgCycleTime` (only on writes if the message has none). Signals
 of that message that no client wrote are sent as 0. Writes to addresses that
 aren't mapped get exception 02, values out of range exception 03.
 
-**Checks.** The build stops with `dbc/<name>.csv:<line>: …` for any mistake
+**Checks.** The build stops with `database/<name>.csv:<line>: …` for any mistake
 in the map (unknown signals, types too small for the DBC range, overlapping
 addresses, …); the full list is in
 [BUILD.md](BUILD.md#modbus-map-checks-and-generated-code).

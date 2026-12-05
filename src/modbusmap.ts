@@ -3,7 +3,7 @@
 // current value.
 //
 // The map comes from the service's WebSocket `hello` message (generated from
-// dbc/*.csv by build.rs); live statistics from its `modbusLive` messages, sent
+// database/*.csv by build.rs); live statistics from its `modbusLive` messages, sent
 // every 250 ms.
 
 import { createLogger } from "./log";
@@ -237,7 +237,7 @@ export class ModbusMapView {
         el(
           "p",
           "muted",
-          'No signals are mapped: this build has no Modbus map. Choose one (dbc/<name>.csv) with scripts/build.sh or scripts/build.ps1; see BUILD.md.',
+          'No signals are mapped: this build has no Modbus map. Choose one (database/<name>.csv) with scripts/config.sh or scripts/config.ps1; see BUILD.md.',
         ),
       );
       return;

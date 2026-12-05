@@ -1,4 +1,4 @@
-//! Hand-written tests for the code generated from `dbc/*.dbc`.
+//! Hand-written tests for the code generated from `database/*.dbc`.
 //!
 //! `build.rs` already generates `<name>_tests.rs` for every DBC file, but those
 //! tests only check that each message is self-consistent (bytes round-trip, the

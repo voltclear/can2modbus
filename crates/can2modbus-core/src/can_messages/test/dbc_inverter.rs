@@ -1,4 +1,4 @@
-//! Known-frame tests for `dbc/inverter.dbc` (DTI HV500, module
+//! Known-frame tests for `database/inverter.dbc` (DTI HV500, module
 //! `can_messages::inverter`): 29-bit IDs, big-endian (Motorola) signed signals.
 //!
 //! Each expected byte array was worked out by hand from the DBC definition, so

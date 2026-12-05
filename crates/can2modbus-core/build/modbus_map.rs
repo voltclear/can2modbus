@@ -1,7 +1,7 @@
-//! Modbus map files (`dbc/<name>.csv`): checked against their DBC file, then
+//! Modbus map files (`database/<name>.csv`): checked against their DBC file, then
 //! turned into `src/modbus_map/generated/mod.rs`. Part of `build.rs`.
 //!
-//! Every mistake in a map file is reported as `dbc/<name>.csv:<line>: …` and
+//! Every mistake in a map file is reported as `database/<name>.csv:<line>: …` and
 //! fails the build; questionable but valid rows only print a warning.
 
 use can_dbc::{
@@ -198,7 +198,7 @@ pub struct Checked {
     pub warnings: Vec<String>,
 }
 
-/// Checks the map file `dbc/<name>.csv` of each of `dbc_files` (build.rs
+/// Checks the map file `database/<name>.csv` of each of `dbc_files` (build.rs
 /// passes the selected one) against its DBC file and writes the generated code
 /// to `out_dir/mod.rs`.
 pub fn generate(
@@ -294,10 +294,10 @@ fn map_path(dbc: &DbcFile) -> PathBuf {
     dbc.path.with_extension("csv")
 }
 
-/// `dbc/<file name>`, for messages.
+/// `database/<file name>`, for messages.
 fn display_name(path: &Path) -> String {
     format!(
-        "dbc/{}",
+        "database/{}",
         path.file_name().unwrap_or_default().to_string_lossy()
     )
 }
@@ -1062,7 +1062,7 @@ fn generate_code(points: &[Point]) -> String {
     let message_of = |p: &Point| message_index[&(p.dbc.module.clone(), p.message.name.clone())];
 
     let mut out = String::from(
-        "//! Modbus map generated from `dbc/*.csv` by `build.rs`.\n\
+        "//! Modbus map generated from `database/*.csv` by `build.rs`.\n\
          //! Do not edit: regenerated on every build, and not committed.\n\
          \n\
          use super::{DataType, Point, SimMessage, TxMessage, WordOrder};\n\

@@ -1,7 +1,7 @@
 # Modbus map for BugPlug-OpenInverter.dbc: the OpenInverter CAN_IO control
 # message (ID 0x001), which this bridge sends to the inverter.
 # The format is described in README.md ("Modbus map"). build.rs checks this file
-# against the DBC file and fails the build on any mistake. Layout: dbc/RESOURCE.md.
+# against the DBC file and fails the build on any mistake. Layout: database/README.md.
 #
 # Coils: write 1 or 0; a write sends CAN_IO right away (the DBC sets no cycle
 # time, so only on writes), with the other bits as last written.

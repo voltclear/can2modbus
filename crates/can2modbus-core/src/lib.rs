@@ -4,7 +4,7 @@
 //! Tauri desktop app, so all real work belongs here.
 //!
 //! The worker receives CAN frames through [`can`] (SocketCAN, SLCAN or
-//! simulated); the [`modbus_map`] (generated from `dbc/*.csv`) puts the mapped
+//! simulated); the [`modbus_map`] (generated from `database/*.csv`) puts the mapped
 //! signals into the Modbus tables, which the [`modbus`] TCP server serves.
 //! Client writes to coils and holding registers become CAN frames that the
 //! worker sends. Input registers 0–1 hold the heartbeat sequence number
@@ -12,14 +12,14 @@
 
 /// CAN bus access: SocketCAN (Linux) and SLCAN adapters (all platforms).
 pub mod can;
-/// CAN messages generated from `dbc/*.dbc` by `build.rs`, one module per file
+/// CAN messages generated from `database/*.dbc` by `build.rs`, one module per file
 /// (e.g. `can_messages::example`).
 pub mod can_messages;
 pub mod heartbeat;
 pub mod logging;
 /// Modbus TCP server.
 pub mod modbus;
-/// DBC signals ↔ Modbus tables, from `dbc/*.csv`.
+/// DBC signals ↔ Modbus tables, from `database/*.csv`.
 pub mod modbus_map;
 pub mod ws;
 
@@ -41,7 +41,7 @@ pub const GIT_COMMIT: &str = env!("CAN2MODBUS_GIT_COMMIT");
 /// UTC time of the build, `YYYY-MM-DDTHH:MM:SSZ`.
 pub const BUILD_DATE: &str = env!("CAN2MODBUS_BUILD_DATE");
 /// Modbus map file compiled in, chosen at build time (`MODBUS_MAP` in
-/// `build-options.env`): e.g. `dbc/SimpBMS.csv`, or `none`.
+/// `build-options.env`): e.g. `database/SimpBMS.csv`, or `none`.
 pub const MODBUS_MAP_FILE: &str = env!("CAN2MODBUS_MODBUS_MAP_FILE");
 
 /// Bridge configuration.

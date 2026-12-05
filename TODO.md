@@ -51,7 +51,7 @@
 - [x] Modbus TCP server on `--modbus-bind` (default `0.0.0.0:502`): all four
   tables, any address readable (unused ones read 0). Input registers 0–1 hold
   the heartbeat sequence number (u32, high word first).
-- [x] Map DBC signals to Modbus (`dbc/<name>.csv`, checked by build.rs).
+- [x] Map DBC signals to Modbus (`database/<name>.csv`, checked by build.rs).
 - [x] Writes (functions 05/06/15/16 to coils and holding registers) sent as
   CAN frames at the message's cycle time.
 - [ ] Writable multiplexed signals, float (`SIG_VALTYPE_`) signals, extended

@@ -60,7 +60,10 @@ fn errors(name: &str, rows: &str) -> Vec<String> {
 fn assert_error(name: &str, rows: &str, text: &str) {
     let errors = errors(name, rows);
     assert_eq!(errors.len(), 1, "{errors:#?}");
-    assert!(errors[0].starts_with("dbc/example.csv:2: "), "{errors:#?}");
+    assert!(
+        errors[0].starts_with("database/example.csv:2: "),
+        "{errors:#?}"
+    );
     assert!(errors[0].contains(text), "expected {text:?} in {errors:#?}");
 }
 
@@ -72,10 +75,10 @@ fn example_map_is_valid() {
     assert_eq!(warnings, Vec::<String>::new());
 }
 
-/// Every map in dbc/ is valid, not only the one compiled in.
+/// Every map in database/ is valid, not only the one compiled in.
 #[test]
 fn bundled_maps_are_valid() {
-    let dbc_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../dbc");
+    let dbc_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../database");
     let mut checked = 0;
     for entry in std::fs::read_dir(&dbc_dir).unwrap().flatten() {
         let csv = entry.path();
@@ -182,7 +185,10 @@ fn addresses_must_not_overlap() {
         "INPUT_REGISTER,2,BMS.MaxChargeVoltage,f32,,,\nINPUT_REGISTER,3,BMS.PackVoltage,u16,10,,\n",
     );
     assert_eq!(found.len(), 1, "{found:#?}");
-    assert!(found[0].starts_with("dbc/example.csv:3: "), "{found:#?}");
+    assert!(
+        found[0].starts_with("database/example.csv:3: "),
+        "{found:#?}"
+    );
     assert!(found[0].contains("overlaps 2-3"), "{found:#?}");
     // Different tables don't clash.
     assert_eq!(

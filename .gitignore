@@ -5,9 +5,7 @@ src-tauri/gen/schemas
 *.log
 .DS_Store
 /src/gen/
-# Generated from dbc/*.dbc by build.rs
+# Generated from database/*.dbc by build.rs
 /crates/can2modbus-core/src/can_messages/generated/
-# Generated from dbc/*.csv by build.rs
+# Generated from database/*.csv by build.rs
 /crates/can2modbus-core/src/modbus_map/generated/
-# Build-time options chosen with scripts/build.sh or scripts/build.ps1
-/build-options.env

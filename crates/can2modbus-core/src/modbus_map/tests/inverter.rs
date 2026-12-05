@@ -1,4 +1,4 @@
-//! Exact values with the map generated from `dbc/inverter.csv` (DTI HV500):
+//! Exact values with the map generated from `database/inverter.csv` (DTI HV500):
 //! 32-bit and scaled signed registers, value names, input statuses, holding
 //! registers and coils that send command messages.
 
@@ -12,14 +12,14 @@ fn point(table: Table, address: u16) -> &'static Point {
     POINTS
         .iter()
         .find(|p| p.table == table && p.address == address)
-        .unwrap_or_else(|| panic!("no {table:?} {address} in dbc/inverter.csv"))
+        .unwrap_or_else(|| panic!("no {table:?} {address} in database/inverter.csv"))
 }
 
 fn index(name: &str, table: Table) -> usize {
     POINTS
         .iter()
         .position(|p| p.name == name && p.table == table)
-        .unwrap_or_else(|| panic!("no {table:?} {name} in dbc/inverter.csv"))
+        .unwrap_or_else(|| panic!("no {table:?} {name} in database/inverter.csv"))
 }
 
 #[test]

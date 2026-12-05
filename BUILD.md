@@ -17,7 +17,7 @@ Three options are chosen at build time and compiled in:
 
 - **CAN interface**: the one the CLI and the app open by default
   (`--can-interface` still overrides it at run time, e.g. `sim` for a test);
-- **Modbus map**: which `dbc/<name>.csv` (with its `dbc/<name>.dbc`) is served
+- **Modbus map**: which `database/<name>.csv` (with its `database/<name>.dbc`) is served
   over Modbus, or `none` for the heartbeat registers only;
 - **Modbus address**: where the Modbus TCP server listens by default, always
   as address and port, e.g. `0.0.0.0:502` (`--modbus-bind` still overrides it
@@ -31,37 +31,54 @@ Three options are chosen at build time and compiled in:
 
   then the port (502, the Modbus TCP standard, by default). On Linux, ports
   below 1024 need root or `CAP_NET_BIND_SERVICE` (see the
-  [README](README.md#modbus-server)); `build.sh` says so.
+  [README](README.md#modbus-server)); `config.sh` says so.
 
-Every `dbc/<name>.dbc` needs its map file `dbc/<name>.csv`: if one is
-missing, the scripts stop before asking anything, with a notice naming it
-(write it first, see the [README](README.md#modbus-map)).
-`scripts/build.sh` (Linux, macOS) and `scripts/build.ps1` (Windows) ask for
-all three, offering the serial ports, map files and network addresses found, save the answers in
-`build-options.env` (not committed; the next run offers them as defaults), and
-then, stopping at the first failure:
+Building takes two scripts, `.sh` on Linux and macOS, `.ps1` on Windows:
 
-1. check the map against its DBC file, generate the Rust code and run the tests
-   (`cargo test -p can2modbus-core -p can2modbus-cli`);
-2. build the core and the CLI (`cargo build --release`);
-3. build the desktop app (`npm run app:build`), unless `--no-app` / `-NoApp`.
-   On Linux, `build.sh` first checks for the Tauri system libraries
-   (WebKitGTK, GTK, librsvg, patchelf) and, if any are missing, prints the
-   `apt` command and offers to build without the app.
+1. **`scripts/config.sh`** / **`scripts\config.ps1`** asks for all three
+   options, offering the serial ports, map files and network addresses found,
+   and saves the answers in `build-options.env` (the next run offers them as
+   defaults). Then build.rs checks the map against its DBC file and generates
+   the Rust code, and the tests run
+   (`cargo test -p can2modbus-core -p can2modbus-cli`). Every
+   `database/<name>.dbc` needs its map file `database/<name>.csv`: if one is
+   missing, the script stops before asking anything, with a notice naming it
+   (write it first, see the [README](README.md#modbus-map)).
+2. **`scripts/build.sh`** / **`scripts\build.ps1`** builds with the saved
+   options, stopping at the first failure: the core and the CLI
+   (`cargo build --release`), then the desktop app (`npm run app:build`),
+   unless `--no-app` / `-NoApp`. Without `build-options.env` it stops and
+   says to run the config script first. On Linux, `build.sh` first checks for
+   the Tauri system libraries (WebKitGTK, GTK, librsvg, patchelf) and, if any
+   are missing, prints the `apt` command and offers to build without the app.
+
+Run the config script again only to change the options; the build script can
+be run as often as needed.
 
 ```bash
+scripts/config.sh
 scripts/build.sh
-scripts/build.sh --can-interface slcan --modbus-map inverter.csv --modbus-bind 0.0.0.0:502 --yes --no-app
+
+scripts/config.sh --can-interface slcan --modbus-map inverter.csv --modbus-bind 0.0.0.0:502 --yes
+scripts/build.sh --no-app --yes
 ```
 
 ```powershell
+scripts\config.ps1
 scripts\build.ps1
-scripts\build.ps1 -CanInterface slcan:COM5 -ModbusMap inverter.csv -ModbusBind 0.0.0.0:502 -Yes -NoApp
+
+scripts\config.ps1 -CanInterface slcan:COM5 -ModbusMap inverter.csv -ModbusBind 0.0.0.0:502 -Yes
+scripts\build.ps1 -NoApp
 ```
+
+`--yes` / `-Yes` means "don't ask": the config script takes the options given
+on the command line, else the saved ones, else the defaults; `build.sh`
+stops (instead of asking) if the app's system libraries are missing.
+Both scripts also don't ask when there is no terminal (e.g. CI).
 
 Plain `cargo` commands use the saved options too. Without `build-options.env`
 the defaults are `can0` on Linux and `slcan` elsewhere, and `SimpBMS.csv` as
-the map (or the only map file, if `dbc/` has exactly one), and
+the map (or the only map file, if `database/` has exactly one), and
 `0.0.0.0:502` as the Modbus address. `CAN2MODBUS_BUILD_CAN_INTERFACE`,
 `CAN2MODBUS_BUILD_MODBUS_MAP` and `CAN2MODBUS_BUILD_MODBUS_BIND` override the
 file (e.g. in CI). An invalid choice stops the build with a message saying
@@ -70,7 +87,7 @@ where the value came from. The startup log shows the CAN interface and map
 
 ## Building by hand
 
-The script runs these steps; they can also be run one by one (with the options
+The scripts run these steps; they can also be run one by one (with the options
 saved in `build-options.env`, or the defaults).
 
 ### Command-line binary
@@ -147,9 +164,9 @@ scripts/run-test.sh                               # the whole workspace, regener
 `cargo test --workspace` (and `scripts/run-test.sh`) also builds the Tauri
 crate, so on Linux it needs the desktop app's system libraries.
 
-The tests run with the map selected at build time. Every map in `dbc/` is
+The tests run with the map selected at build time. Every map in `database/` is
 checked against its DBC file whatever is selected, and the tests that pin
-down exact register values run with `dbc/inverter.csv` (the map with every
+down exact register values run with `database/inverter.csv` (the map with every
 table; CI runs them too):
 
 ```bash
@@ -176,7 +193,7 @@ Code is generated from [proto/heartbeat.proto](proto/heartbeat.proto):
 
 ### CAN messages from DBC files
 
-Every `.dbc` file in [dbc/](dbc/) is turned into a Rust module at build time by
+Every `.dbc` file in [database/](database/) is turned into a Rust module at build time by
 `crates/can2modbus-core/build.rs`, using [dbc-codegen](https://github.com/oxibus/dbc-codegen):
 
 ```
@@ -184,13 +201,13 @@ crates/can2modbus-core/src/can_messages/
   mod.rs               re-exports the generated modules
   generated/           never edit:
     mod.rs
-    <name>.rs            one module per DBC, regenerated when dbc/ changes
+    <name>.rs            one module per DBC, regenerated when database/ changes
     <name>_tests.rs      generated round-trip tests for every message in it
   test/                hand-written tests, run by `cargo test`
     mod.rs, dbc_simp_bms.rs, dbc_inverter.rs
 ```
 
-The DBC files and their sources are listed in [dbc/RESOURCE.md](dbc/RESOURCE.md).
+The DBC files and their sources are listed in [database/README.md](database/README.md).
 Some third-party DBC files contain things dbc-codegen turns into Rust that
 doesn't compile; `build.rs` changes them before generating the code (and the
 map checks see the same changes), printing a `cargo:warning` for each file:
@@ -202,7 +219,7 @@ map checks see the same changes), printing a `cargo:warning` for each file:
   to what the signal can hold;
 - value names (`VAL_`) of 1-bit signals are ignored.
 
-To add, change or remove DBC files, just edit `dbc/` and run:
+To add, change or remove DBC files, just edit `database/` and run:
 
 ```bash
 cargo test -p can2modbus-core
@@ -217,7 +234,7 @@ known frames of `SimpBMS.dbc` and `inverter.dbc`.
 The map file format is in the [README](README.md#modbus-map).
 
 **Checks.** `build.rs` checks the selected map file against its DBC file before
-generating code, and fails the build with `dbc/<name>.csv:<line>: …` for:
+generating code, and fails the build with `database/<name>.csv:<line>: …` for:
 
 - a signal that isn't in the DBC (with a "did you mean"), or an ambiguous one;
 - a non-boolean signal (not 1-bit unsigned) in `COIL`/`INPUT_STATUS`, or a

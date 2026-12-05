@@ -20,7 +20,7 @@ log = "0.4"
 dirs = "7"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
-# Needed by the code generated from dbc/*.dbc (src/can_messages/); embedded-can
+# Needed by the code generated from database/*.dbc (src/can_messages/); embedded-can
 # is also the frame trait of src/can/.
 bitvec = { version = "1", default-features = false }
 embedded-can = "0.4"
@@ -41,7 +41,7 @@ can-dbc = "10"
 heck = "0.5"
 
 [build-dependencies]
-# Generates Rust code from dbc/*.dbc (see build.rs).
+# Generates Rust code from database/*.dbc (see build.rs).
 dbc-codegen = "0.4"
 # Parses the DBC files to check the Modbus map files (build/modbus_map.rs);
 # the same versions dbc-codegen uses, so its naming rules can be followed.

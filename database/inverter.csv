@@ -1,6 +1,6 @@
 # Modbus map for inverter.dbc: DTI HV500 motor inverter (node ID 4, extended IDs).
 # The format is described in README.md ("Modbus map"). build.rs checks this file
-# against the DBC file and fails the build on any mistake. Layout: dbc/RESOURCE.md.
+# against the DBC file and fails the build on any mistake. Layout: database/README.md.
 #
 # Input registers and input status: what the inverter reports (every 100 ms).
 # Holding registers and coils: commands. A write sends its message right away

@@ -36,7 +36,7 @@ use tokio_modbus::{ExceptionCode, Request, Response};
 /// Default port: the standard Modbus TCP port.
 pub const DEFAULT_PORT: u16 = 502;
 /// Default address, chosen at build time (`MODBUS_BIND` in
-/// `build-options.env`, see `scripts/build.sh`): `0.0.0.0:502` (every
+/// `build-options.env`, see `scripts/config.sh`): `0.0.0.0:502` (every
 /// network interface) unless chosen otherwise, e.g. `127.0.0.1:502` for this
 /// computer only. `--modbus-bind` still overrides it at run time.
 pub const DEFAULT_BIND_TEXT: &str = env!("CAN2MODBUS_DEFAULT_MODBUS_BIND");

@@ -2,8 +2,8 @@
 //!
 //! | Interface | Device                                   | DBC file            |
 //! |-----------|------------------------------------------|---------------------|
-//! | `bms-sim` | SimpBMS: a 16-cell LFP pack ([`bms`])    | `dbc/SimpBMS.dbc`   |
-//! | `inv-sim` | DTI HV500 motor inverter ([`inverter`])  | `dbc/inverter.dbc`  |
+//! | `bms-sim` | SimpBMS: a 16-cell LFP pack ([`bms`])    | `database/SimpBMS.dbc`   |
+//! | `inv-sim` | DTI HV500 motor inverter ([`inverter`])  | `database/inverter.dbc`  |
 //!
 //! Unlike `sim`, which sweeps every mapped signal through a range, these model
 //! the device: values that belong together move together, and the inverter

@@ -1,6 +1,6 @@
 //! Modbus map: which DBC signals the Modbus server serves, and where.
 //!
-//! Each `dbc/<name>.dbc` file may have a map file next to it, `dbc/<name>.csv`
+//! Each `database/<name>.dbc` file may have a map file next to it, `database/<name>.csv`
 //! (format in README.md, "Modbus map"). One is chosen at build time
 //! (BUILD.md). `build.rs` checks it against its DBC file, fails the build on
 //! any mistake, and generates `generated/mod.rs` (not committed) with:
@@ -490,7 +490,7 @@ impl WriteHandler for ModbusMap {
     }
 }
 
-/// Tests for any map; `tests/inverter.rs` runs when `dbc/inverter.csv` is the
+/// Tests for any map; `tests/inverter.rs` runs when `database/inverter.csv` is the
 /// map compiled in (see build.rs).
 #[cfg(test)]
 mod tests;

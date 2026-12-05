@@ -36,7 +36,7 @@ use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 /// Default `--can-interface`, chosen at build time (`CAN_INTERFACE` in
-/// `build-options.env`, see `scripts/build.sh`): SocketCAN `can0` on Linux and
+/// `build-options.env`, see `scripts/config.sh`): SocketCAN `can0` on Linux and
 /// the first CANable found over SLCAN elsewhere, unless chosen otherwise.
 pub const DEFAULT_INTERFACE: &str = env!("CAN2MODBUS_DEFAULT_CAN_INTERFACE");
 
@@ -263,14 +263,14 @@ pub fn open(interface: &CanInterface, bitrate: Option<u32>) -> io::Result<Box<dy
         )),
         CanInterface::Simulated => Ok(Box::new(SimulatedBus::new())),
         CanInterface::BmsSim => {
-            check_map_for_simulator(interface, "dbc/SimpBMS.csv");
+            check_map_for_simulator(interface, "database/SimpBMS.csv");
             #[cfg(can2modbus_dbc = "simp_bms")]
             return Ok(Box::new(sim::ModelBus::new(sim::bms::Bms::new())));
             #[cfg(not(can2modbus_dbc = "simp_bms"))]
             return Err(missing_dbc(interface, "SimpBMS.dbc"));
         }
         CanInterface::InverterSim => {
-            check_map_for_simulator(interface, "dbc/inverter.csv");
+            check_map_for_simulator(interface, "database/inverter.csv");
             #[cfg(can2modbus_dbc = "inverter")]
             return Ok(Box::new(sim::ModelBus::new(sim::inverter::Inverter::new())));
             #[cfg(not(can2modbus_dbc = "inverter"))]
@@ -295,7 +295,7 @@ fn check_map_for_simulator(interface: &CanInterface, map: &str) {
 fn missing_dbc(interface: &CanInterface, dbc: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
-        format!("{interface}: this build has no dbc/{dbc} to simulate"),
+        format!("{interface}: this build has no database/{dbc} to simulate"),
     )
 }
 

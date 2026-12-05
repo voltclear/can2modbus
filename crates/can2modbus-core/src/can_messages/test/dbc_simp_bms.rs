@@ -1,4 +1,4 @@
-//! Known-frame tests for `dbc/SimpBMS.dbc` (module `can_messages::simp_bms`).
+//! Known-frame tests for `database/SimpBMS.dbc` (module `can_messages::simp_bms`).
 //!
 //! Each expected byte array was worked out by hand from the DBC definition, so
 //! these tests check the generated code against the DBC, not against itself.

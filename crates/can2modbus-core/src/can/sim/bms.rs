@@ -1,5 +1,5 @@
 //! `bms-sim`: a SimpBMS on a 16-cell LFP pack (51.2 V, 100 Ah), sending the
-//! five messages of `dbc/SimpBMS.dbc` every 500 ms.
+//! five messages of `database/SimpBMS.dbc` every 500 ms.
 //!
 //! It drives (discharges with a varying load) down to 20 % state of charge,
 //! then charges (constant current, tapering above 90 %) up to 95 %, and again.

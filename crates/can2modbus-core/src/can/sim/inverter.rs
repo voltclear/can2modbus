@@ -1,7 +1,7 @@
-//! `inv-sim`: a DTI HV500 motor inverter (`dbc/inverter.dbc`) driving a motor
+//! `inv-sim`: a DTI HV500 motor inverter (`database/inverter.dbc`) driving a motor
 //! on a 380 V battery. It sends its five status messages every 100 ms and
 //! obeys the command messages the bridge sends (Modbus writes to the holding
-//! registers and coils of `dbc/inverter.csv`):
+//! registers and coils of `database/inverter.csv`):
 //!
 //! - `CMD_DriveEnable` 1 allows driving; without it the motor only coasts.
 //! - One control command is followed: AC current, brake current, speed (ERPM,
